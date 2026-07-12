@@ -546,12 +546,6 @@ int main(int argc, char** argv) {
       resume_required = false;
       monitor.request_recalibration();
     }
-    if (actions.resume &&
-        state.attention_state == quark::AttentionState::Focused) {
-      resume_required = false;
-      state.assistant_allowed = true;
-      state.block_reason.clear();
-    }
     if (actions.submit && state.assistant_allowed) {
       route_request(actions.submitted_text);
     }

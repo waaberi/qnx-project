@@ -106,8 +106,10 @@ void QuarkUi::render_assistant_panel(const FrameState& state, Actions& actions) 
   }
   ImGui::EndChild();
 
-  if (state.assistant_allowed && !assistant_was_allowed_) {
+  if (state.assistant_allowed &&
+      (!assistant_was_allowed_ || focus_question_next_frame_)) {
     ImGui::SetKeyboardFocusHere();
+    focus_question_next_frame_ = false;
   }
   const bool enter = ImGui::InputText("Question", input_.data(), input_.size(),
                                       ImGuiInputTextFlags_EnterReturnsTrue);
@@ -117,6 +119,7 @@ void QuarkUi::render_assistant_panel(const FrameState& state, Actions& actions) 
     actions.submit = true;
     actions.submitted_text = input_.data();
     clear_input();
+    focus_question_next_frame_ = true;
   }
   ImGui::EndDisabled();
   ImGui::SameLine();
@@ -130,12 +133,6 @@ void QuarkUi::render_assistant_panel(const FrameState& state, Actions& actions) 
   if (ImGui::Button("Recalibrate")) {
     actions.recalibrate = true;
   }
-  ImGui::SameLine();
-  ImGui::BeginDisabled(state.attention_state != AttentionState::Focused);
-  if (ImGui::Button("Resume")) {
-    actions.resume = true;
-  }
-  ImGui::EndDisabled();
 }
 
 void QuarkUi::render_warning_overlay(const FrameState& state) {

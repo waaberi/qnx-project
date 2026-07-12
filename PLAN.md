@@ -71,8 +71,9 @@ Build the main `quark-core` application using **SDL3 + Dear ImGui**.
 - Use Dear ImGui's default styling and standard widgets. Do not create a custom theme, icon set, animation system, or decorative assets.
 - Present one basic 70/30 window: live driver view on the left and assistant conversation/input on the right.
 - Show whether the assistant is allowed, the current block reason, microphone state, recognized transcript, assistant state, and unavailable components.
-- Provide keyboard input, a visible wake/listening indicator, calibration control, mute, cancel, and resume controls.
+- Provide keyboard input, a visible wake/listening indicator, calibration control, mute, and cancel controls.
 - On QNX, retarget SDL keyboard and mouse events that arrive without a window ID and synthesize printable keyboard input when SDL text input is inactive. This works around the QNX SDL focus bug without changing the system HID, mouse, or keyboard configuration.
+- Return focus to the Question field after every submission so consecutive typed requests do not require a manual unfocus/refocus cycle.
 - Display safety warnings as a plain, high-contrast overlay above every other UI element.
 
 ### B. Driver-Attention Engine

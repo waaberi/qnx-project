@@ -36,7 +36,6 @@ struct Actions {
   bool recalibrate{false};
   bool toggle_mute{false};
   bool cancel{false};
-  bool resume{false};
   std::string submitted_text;
 };
 
@@ -52,6 +51,7 @@ class QuarkUi {
 
   std::array<char, 512> input_{};
   bool assistant_was_allowed_{false};
+  bool focus_question_next_frame_{true};
 };
 
 }  // namespace ui
