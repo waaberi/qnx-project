@@ -366,9 +366,19 @@ float clamp(float value, float low, float high) noexcept {
     return std::max(low, std::min(value, high));
 }
 
+struct DetectorTransform {
+    float scale{0.0F};
+    float padding_x{0.0F};
+    float padding_y{0.0F};
+};
+
 bool make_detector_input(const RgbaFrameView& frame, float* output,
-                         std::vector<std::uint8_t>* rgb) {
-    if (!valid_frame(frame) || output == nullptr || rgb == nullptr) return false;
+                         std::vector<std::uint8_t>* rgb,
+                         DetectorTransform* transform) {
+    if (!valid_frame(frame) || output == nullptr || rgb == nullptr ||
+        transform == nullptr) {
+        return false;
+    }
     rgb->resize(static_cast<std::size_t>(frame.width) * frame.height * 3U);
     for (int y = 0; y < frame.height; ++y) {
         for (int x = 0; x < frame.width; ++x) {
@@ -384,29 +394,48 @@ bool make_detector_input(const RgbaFrameView& frame, float* output,
         }
     }
 
+    const float scale = std::min(
+            static_cast<float>(kDetectorInputWidth) / frame.width,
+            static_cast<float>(kDetectorInputHeight) / frame.height);
+    if (!std::isfinite(scale) || scale <= 0.0F) return false;
+    const float scaled_width = frame.width * scale;
+    const float scaled_height = frame.height * scale;
+    transform->scale = scale;
+    transform->padding_x = (kDetectorInputWidth - scaled_width) * 0.5F;
+    transform->padding_y = (kDetectorInputHeight - scaled_height) * 0.5F;
+
     const float max_x = static_cast<float>(frame.width - 1);
     const float max_y = static_cast<float>(frame.height - 1);
     for (int y = 0; y < kDetectorInputHeight; ++y) {
-        const float source_y = clamp(
-                (static_cast<float>(y) + 0.5F) * frame.height /
-                                kDetectorInputHeight -
-                        0.5F,
-                0.0F, max_y);
-        const int y0 = static_cast<int>(std::floor(source_y));
-        const int y1 = std::min(y0 + 1, frame.height - 1);
-        const float fy = source_y - y0;
+        const float detector_y = static_cast<float>(y) + 0.5F;
         for (int x = 0; x < kDetectorInputWidth; ++x) {
+            const float detector_x = static_cast<float>(x) + 0.5F;
+            const std::size_t destination =
+                    (static_cast<std::size_t>(y) * kDetectorInputWidth +
+                     static_cast<std::size_t>(x)) * 3U;
+            if (detector_x < transform->padding_x ||
+                detector_x >= transform->padding_x + scaled_width ||
+                detector_y < transform->padding_y ||
+                detector_y >= transform->padding_y + scaled_height) {
+                for (int channel = 0; channel < kDetectorInputChannels;
+                     ++channel) {
+                    output[destination + static_cast<std::size_t>(channel)] =
+                            -1.0F;
+                }
+                continue;
+            }
+            const float source_y = clamp(
+                    (detector_y - transform->padding_y) / scale - 0.5F,
+                    0.0F, max_y);
+            const int y0 = static_cast<int>(std::floor(source_y));
+            const int y1 = std::min(y0 + 1, frame.height - 1);
+            const float fy = source_y - y0;
             const float source_x = clamp(
-                    (static_cast<float>(x) + 0.5F) * frame.width /
-                                    kDetectorInputWidth -
-                            0.5F,
+                    (detector_x - transform->padding_x) / scale - 0.5F,
                     0.0F, max_x);
             const int x0 = static_cast<int>(std::floor(source_x));
             const int x1 = std::min(x0 + 1, frame.width - 1);
             const float fx = source_x - x0;
-            const std::size_t destination =
-                    (static_cast<std::size_t>(y) * kDetectorInputWidth +
-                     static_cast<std::size_t>(x)) * 3U;
             for (int channel = 0; channel < kDetectorInputChannels; ++channel) {
                 const auto sample = [&](int sample_x, int sample_y) {
                     const std::size_t offset =
@@ -429,12 +458,15 @@ bool make_detector_input(const RgbaFrameView& frame, float* output,
 
 std::vector<RawFaceDetection> decode_detector(const float* regression,
                                               const float* classifier,
-                                              int frame_width,
-                                              int frame_height) {
+                                              const DetectorTransform& transform) {
     std::vector<RawFaceDetection> decoded;
     decoded.reserve(kDetectorAnchorCount);
-    const float scale_x = static_cast<float>(frame_width) / kDetectorInputWidth;
-    const float scale_y = static_cast<float>(frame_height) / kDetectorInputHeight;
+    const auto frame_x = [&](float detector_x) {
+        return (detector_x - transform.padding_x) / transform.scale;
+    };
+    const auto frame_y = [&](float detector_y) {
+        return (detector_y - transform.padding_y) / transform.scale;
+    };
     for (std::size_t index = 0; index < kDetectorAnchorCount; ++index) {
         const int row = static_cast<int>(index) / kDetectorGridWidth;
         const int column = static_cast<int>(index) % kDetectorGridWidth;
@@ -445,16 +477,16 @@ std::vector<RawFaceDetection> decode_detector(const float* regression,
         const float center_y = anchor_y + values[1];
         RawFaceDetection detection{};
         detection.classifier_logit = classifier[index];
-        detection.box.left = (center_x - values[2] * 0.5F) * scale_x;
-        detection.box.top = (center_y - values[3] * 0.5F) * scale_y;
-        detection.box.right = (center_x + values[2] * 0.5F) * scale_x;
-        detection.box.bottom = (center_y + values[3] * 0.5F) * scale_y;
+        detection.box.left = frame_x(center_x - values[2] * 0.5F);
+        detection.box.top = frame_y(center_y - values[3] * 0.5F);
+        detection.box.right = frame_x(center_x + values[2] * 0.5F);
+        detection.box.bottom = frame_y(center_y + values[3] * 0.5F);
         for (std::size_t keypoint = 0; keypoint < kDetectorKeypointCount;
              ++keypoint) {
             detection.keypoints[keypoint].x =
-                    (anchor_x + values[4U + keypoint * 2U]) * scale_x;
+                    frame_x(anchor_x + values[4U + keypoint * 2U]);
             detection.keypoints[keypoint].y =
-                    (anchor_y + values[5U + keypoint * 2U]) * scale_y;
+                    frame_y(anchor_y + values[5U + keypoint * 2U]);
         }
         decoded.push_back(detection);
     }
@@ -586,8 +618,10 @@ AttentionInferenceResult TfliteAttentionRuntime::process_rgba(
 
     TfLiteTensor* detector_input = impl_->detector_interpreter->input_tensor(0);
     std::vector<std::uint8_t> rgb;
+    DetectorTransform detector_transform;
     if (detector_input == nullptr || detector_input->data.f == nullptr ||
-        !make_detector_input(frame, detector_input->data.f, &rgb)) {
+        !make_detector_input(frame, detector_input->data.f, &rgb,
+                             &detector_transform)) {
         return result_with_status(AttentionInferenceStatus::InvalidFrame,
                                   frame_id, timestamp,
                                   "could not form face-detector input");
@@ -607,13 +641,23 @@ AttentionInferenceResult TfliteAttentionRuntime::process_rgba(
                                   frame_id, timestamp,
                                   "face-detector output is unavailable");
     }
+    const std::vector<RawFaceDetection> decoded =
+            decode_detector(regression->data.f, classifier->data.f,
+                            detector_transform);
+    float maximum_face_confidence = 0.0F;
+    for (const RawFaceDetection& detection : decoded) {
+        if (std::isfinite(detection.classifier_logit)) {
+            maximum_face_confidence =
+                    std::max(maximum_face_confidence,
+                             sigmoid(detection.classifier_logit));
+        }
+    }
     FaceDetection selected{};
-    if (!select_highest_confidence_face(
-                decode_detector(regression->data.f, classifier->data.f,
-                                frame.width, frame.height),
-                &selected)) {
-        return result_with_status(AttentionInferenceStatus::NoFace, frame_id,
-                                  timestamp);
+    if (!select_highest_confidence_face(decoded, &selected)) {
+        AttentionInferenceResult result = result_with_status(
+                AttentionInferenceStatus::NoFace, frame_id, timestamp);
+        result.measurement.face_confidence = maximum_face_confidence;
+        return result;
     }
     RotatedFaceRoi roi{};
     if (!make_rotated_face_roi(selected, &roi)) {

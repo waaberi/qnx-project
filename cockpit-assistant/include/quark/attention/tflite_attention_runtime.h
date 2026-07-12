@@ -37,6 +37,35 @@ enum class AttentionInferenceStatus {
     InvalidModelOutput,
 };
 
+inline const char* inference_status_name(
+        AttentionInferenceStatus status) noexcept {
+    switch (status) {
+        case AttentionInferenceStatus::Success:
+            return "success";
+        case AttentionInferenceStatus::NoFace:
+            return "no_face";
+        case AttentionInferenceStatus::LandmarkPresenceRejected:
+            return "landmark_presence_rejected";
+        case AttentionInferenceStatus::InvalidLandmarks:
+            return "invalid_landmarks";
+        case AttentionInferenceStatus::InvalidFrame:
+            return "invalid_frame";
+        case AttentionInferenceStatus::NotInitialized:
+            return "not_initialized";
+        case AttentionInferenceStatus::ModelArtifactMismatch:
+            return "model_artifact_mismatch";
+        case AttentionInferenceStatus::TensorContractMismatch:
+            return "tensor_contract_mismatch";
+        case AttentionInferenceStatus::DetectorInferenceFailed:
+            return "detector_inference_failed";
+        case AttentionInferenceStatus::LandmarkInferenceFailed:
+            return "landmark_inference_failed";
+        case AttentionInferenceStatus::InvalidModelOutput:
+            return "invalid_model_output";
+    }
+    return "unknown";
+}
+
 // The first four statuses contain a fresh measurement suitable for
 // AttentionEvaluator::ingest(); rejected/invalid landmarks are represented as
 // face_detected=false so the evaluator's no-face timer remains authoritative.

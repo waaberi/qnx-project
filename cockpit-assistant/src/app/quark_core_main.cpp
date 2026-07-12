@@ -298,7 +298,10 @@ int main(int argc, char** argv) {
     }
     if (attention_log_time >= next_attention_log) {
       SDL_Log("attention health state=%s fresh=%s calibrating=%s "
-              "submitted=%llu inferred=%llu samples=%llu error=%s",
+              "submitted=%llu inferred=%llu samples=%llu inference=%s "
+              "counts=%llu/%llu/%llu/%llu "
+              "face=%.3f presence=%.3f ear=%.3f/%.3f pose=%.3f/%.3f "
+              "error=%s",
               quark::to_string(monitor_status.snapshot.state),
               monitor_status.fresh_camera_data ? "yes" : "no",
               monitor_status.calibrating ? "yes" : "no",
@@ -307,6 +310,22 @@ int main(int argc, char** argv) {
               static_cast<unsigned long long>(monitor_status.inferred_frames),
               static_cast<unsigned long long>(
                   monitor_status.calibration_samples),
+              quark::attention::inference_status_name(
+                  monitor_status.last_inference_status),
+              static_cast<unsigned long long>(
+                  monitor_status.successful_inferences),
+              static_cast<unsigned long long>(
+                  monitor_status.no_face_inferences),
+              static_cast<unsigned long long>(
+                  monitor_status.landmark_presence_rejections),
+              static_cast<unsigned long long>(
+                  monitor_status.invalid_landmark_inferences),
+              monitor_status.last_face_confidence,
+              monitor_status.last_landmark_presence,
+              monitor_status.last_left_ear,
+              monitor_status.last_right_ear,
+              monitor_status.last_horizontal_pose,
+              monitor_status.last_vertical_pose,
               monitor_status.error.empty() ? "none"
                                            : monitor_status.error.c_str());
       next_attention_log = attention_log_time + std::chrono::seconds(5);

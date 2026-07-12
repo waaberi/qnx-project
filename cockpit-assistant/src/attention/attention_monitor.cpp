@@ -360,12 +360,40 @@ class AttentionMonitor::Impl {
         result.error = "unknown attention inference error";
       }
       {
-        std::lock_guard<std::mutex> lock(work_mutex_);
-        results_.publish(std::move(result));
-      }
-      {
         std::lock_guard<std::mutex> lock(status_mutex_);
         ++status_.inferred_frames;
+        status_.last_inference_status = result.status;
+        switch (result.status) {
+          case AttentionInferenceStatus::Success:
+            ++status_.successful_inferences;
+            break;
+          case AttentionInferenceStatus::NoFace:
+            ++status_.no_face_inferences;
+            break;
+          case AttentionInferenceStatus::LandmarkPresenceRejected:
+            ++status_.landmark_presence_rejections;
+            break;
+          case AttentionInferenceStatus::InvalidLandmarks:
+            ++status_.invalid_landmark_inferences;
+            break;
+          default:
+            break;
+        }
+        status_.last_face_confidence =
+            static_cast<float>(result.measurement.face_confidence);
+        status_.last_landmark_presence = result.landmark_presence;
+        status_.last_left_ear =
+            static_cast<float>(result.measurement.left_ear);
+        status_.last_right_ear =
+            static_cast<float>(result.measurement.right_ear);
+        status_.last_horizontal_pose =
+            static_cast<float>(result.measurement.horizontal_pose);
+        status_.last_vertical_pose =
+            static_cast<float>(result.measurement.vertical_pose);
+      }
+      {
+        std::lock_guard<std::mutex> lock(work_mutex_);
+        results_.publish(std::move(result));
       }
       work_condition_.notify_all();
 

@@ -33,9 +33,21 @@ struct AttentionMonitorStatus {
   bool explicit_monitor_failure{false};
   std::uint64_t submitted_frames{0};
   std::uint64_t inferred_frames{0};
+  std::uint64_t successful_inferences{0};
+  std::uint64_t no_face_inferences{0};
+  std::uint64_t landmark_presence_rejections{0};
+  std::uint64_t invalid_landmark_inferences{0};
   std::uint64_t safety_iterations{0};
   std::uint64_t heartbeats_sent{0};
   std::size_t calibration_samples{0};
+  AttentionInferenceStatus last_inference_status{
+      AttentionInferenceStatus::NotInitialized};
+  float last_face_confidence{0.0F};
+  float last_landmark_presence{0.0F};
+  float last_left_ear{0.0F};
+  float last_right_ear{0.0F};
+  float last_horizontal_pose{0.0F};
+  float last_vertical_pose{0.0F};
   std::string error;
 };
 

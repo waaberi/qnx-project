@@ -7,6 +7,10 @@
 #include <cstring>
 #include <limits>
 
+#ifdef __QNXNTO__
+#include <camera/camera_3a.h>
+#endif
+
 namespace quark {
 namespace camera {
 namespace {
@@ -127,6 +131,38 @@ bool select_camera_mode(camera_handle_t handle, int preferred_width,
   return false;
 }
 
+void enable_continuous_autofocus(camera_handle_t handle) noexcept {
+  std::array<camera_focusmode_t, CAMERA_FOCUSMODE_NUMFOCUSMODES> modes{};
+  int mode_count = 0;
+  int result = camera_get_focus_modes(
+      handle, static_cast<int>(modes.size()), &mode_count, modes.data());
+  if (result != CAMERA_EOK || mode_count <= 0) {
+    std::fprintf(stderr, "camera autofocus unavailable (%d)\n", result);
+    return;
+  }
+  const int returned = std::min(mode_count, static_cast<int>(modes.size()));
+  if (std::find(modes.begin(), modes.begin() + returned,
+                CAMERA_FOCUSMODE_CONTINUOUS_AUTO) ==
+      modes.begin() + returned) {
+    std::fprintf(stderr, "camera continuous autofocus unsupported\n");
+    return;
+  }
+  result = camera_set_focus_mode(handle, CAMERA_FOCUSMODE_CONTINUOUS_AUTO);
+  if (result != CAMERA_EOK) {
+    std::fprintf(stderr, "camera continuous autofocus failed (%d)\n", result);
+    return;
+  }
+  camera_focusmode_t active_mode = CAMERA_FOCUSMODE_OFF;
+  result = camera_get_focus_mode(handle, &active_mode);
+  if (result != CAMERA_EOK ||
+      active_mode != CAMERA_FOCUSMODE_CONTINUOUS_AUTO) {
+    std::fprintf(stderr, "camera autofocus verification failed (%d, %d)\n",
+                 result, static_cast<int>(active_mode));
+    return;
+  }
+  std::fprintf(stderr, "camera continuous autofocus enabled\n");
+}
+
 #endif
 
 }  // namespace
@@ -197,6 +233,7 @@ bool CameraCapture::start(unsigned int camera_index, int width, int height) {
     stop();
     return false;
   }
+  enable_continuous_autofocus(handle_);
   {
     std::lock_guard<std::mutex> lock(mutex_);
     running_ = true;
