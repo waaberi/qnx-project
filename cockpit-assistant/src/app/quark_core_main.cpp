@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
@@ -8,8 +9,12 @@
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
+#include "quark/assistant/command_router.h"
+#include "quark/assistant/local_assistant.h"
 #include "quark/assistant/voice_capture.h"
 #include "quark/camera/camera_capture.h"
+#include "quark/ipc/protocol.h"
+#include "quark/ipc/transport.h"
 #include "quark/ui/quark_ui.h"
 
 namespace {
@@ -88,11 +93,14 @@ int main(int argc, char** argv) {
   quark::ui::QuarkUi ui;
   quark::camera::CameraCapture camera;
   quark::assistant::VoiceCapture voice;
+  quark::assistant::LocalAssistant assistant;
+  quark::ipc::NamedClient audio_client(quark::ipc::kAudioEndpoint);
   SDL_Texture* camera_texture = nullptr;
   std::uint64_t observed_frame_id = 0;
   quark::camera::RgbaFrame camera_frame;
   const bool camera_started = camera.start();
   const bool voice_started = voice.start();
+  const bool assistant_worker_started = assistant.start();
   quark::ui::FrameState state;
   state.attention_state = quark::AttentionState::MonitorUnavailable;
   state.assistant_allowed = false;
@@ -108,6 +116,24 @@ int main(int argc, char** argv) {
     state.unavailable_components.insert(state.unavailable_components.begin(),
                                         "microphone: " + voice.error());
   }
+  if (!assistant_worker_started) {
+    state.unavailable_components.push_back("assistant worker");
+  }
+  std::string last_answer;
+  auto publish_answer = [&](std::string answer, quark::GenerationId generation) {
+    if (answer.empty()) return;
+    last_answer = answer;
+    state.conversation.push_back({false, answer});
+    quark::ipc::AudioControlMessage message;
+    message.command = quark::ipc::AudioCommand::SpeakText;
+    message.generation_id = generation == 0 ? 1 : generation;
+    message.text_length = static_cast<std::uint16_t>(
+        std::min(answer.size(), quark::ipc::kMaxAssistantBytes));
+    std::memcpy(message.text, answer.data(), message.text_length);
+    quark::ipc::AudioReply reply;
+    (void)audio_client.send(message, reply,
+                            quark::ipc::RetryPolicy::ReconnectOnce);
+  };
 
   bool running = true;
   int rendered_frames = 0;
@@ -151,6 +177,15 @@ int main(int argc, char** argv) {
       state.block_reason = camera.error();
     }
     state.microphone_state = voice.state();
+    state.assistant_status = assistant.busy() ? "Thinking" :
+        (state.assistant_allowed ? "Ready" : "Disabled (fail-closed)");
+    if (const auto response = assistant.take_response()) {
+      if (response->complete) {
+        publish_answer(response->text, response->generation_id);
+      } else {
+        state.assistant_status = "LLM unavailable: " + response->error;
+      }
+    }
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -159,6 +194,31 @@ int main(int argc, char** argv) {
     if (actions.toggle_mute) {
       state.muted = !state.muted;
       voice.set_muted(state.muted);
+    }
+    if (actions.cancel) {
+      assistant.cancel();
+      quark::ipc::AudioControlMessage cancel;
+      cancel.command = quark::ipc::AudioCommand::CancelConversation;
+      quark::ipc::AudioReply reply;
+      (void)audio_client.send(cancel, reply,
+                              quark::ipc::RetryPolicy::ReconnectOnce);
+    }
+    if (actions.submit && state.assistant_allowed) {
+      state.conversation.push_back({true, actions.submitted_text});
+      const auto command = quark::assistant::parse_deterministic_command(
+          actions.submitted_text);
+      if (command == quark::assistant::DeterministicCommand::status) {
+        publish_answer("Driver monitor focused. Local assistant ready.", 1);
+      } else if (command == quark::assistant::DeterministicCommand::repeat) {
+        publish_answer(last_answer, 1);
+      } else if (command == quark::assistant::DeterministicCommand::mute) {
+        state.muted = true;
+        voice.set_muted(true);
+      } else if (command == quark::assistant::DeterministicCommand::clear) {
+        state.conversation.clear();
+      } else if (command == quark::assistant::DeterministicCommand::none) {
+        (void)assistant.submit(actions.submitted_text);
+      }
     }
     ImGui::Render();
 
@@ -181,6 +241,7 @@ int main(int argc, char** argv) {
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
   voice.stop();
+  assistant.stop();
   camera.stop();
   if (camera_texture != nullptr) {
     SDL_DestroyTexture(camera_texture);
