@@ -54,7 +54,7 @@ QNX_SUPERVISOR_SOURCES := src/ipc/protocol.cpp src/ipc/transport.cpp \
 TEST_SOURCES := $(sort $(wildcard tests/*_test.cpp tests/*_tests.cpp))
 TEST_BINS := $(patsubst tests/%.cpp,$(HOST_TEST_DIR)/%,$(TEST_SOURCES))
 
-INCLUDES := -Iinclude
+INCLUDES := -Iinclude -Iexternal
 IMGUI_INCLUDES := -Ithird_party/imgui -Ithird_party/imgui/backends
 SDL_INCLUDES := -I$(SDL_SYSROOT)/usr/include
 SDL_LIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3
@@ -79,7 +79,7 @@ qnx-supervisor: $(QNX_SUPERVISOR)
 $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
 	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
-		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS) -lasound
+		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS) -lasound -lsocket
 
 $(QNX_AUDIO): $(QNX_AUDIO_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
