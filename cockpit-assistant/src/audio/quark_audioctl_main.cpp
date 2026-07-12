@@ -11,12 +11,13 @@ int main(int argc, char** argv) {
                  argv[0]);
     return EXIT_FAILURE;
   }
+  const bool speak = std::strcmp(argv[1], "speak") == 0;
   quark::AttentionState state = quark::AttentionState::MonitorUnavailable;
   if (std::strcmp(argv[1], "focused") == 0) {
     state = quark::AttentionState::Focused;
   } else if (std::strcmp(argv[1], "not-focused") == 0) {
     state = quark::AttentionState::NotFocused;
-  } else if (std::strcmp(argv[1], "unavailable") != 0) {
+  } else if (!speak && std::strcmp(argv[1], "unavailable") != 0) {
     return EXIT_FAILURE;
   }
   char* end = nullptr;
@@ -26,9 +27,16 @@ int main(int argc, char** argv) {
   }
 
   quark::ipc::AudioControlMessage message;
-  message.command = quark::ipc::AudioCommand::SetSafetyState;
+  message.command = speak ? quark::ipc::AudioCommand::SpeakText
+                          : quark::ipc::AudioCommand::SetSafetyState;
   message.attention_state = state;
   message.safety_epoch = static_cast<std::uint64_t>(epoch);
+  if (speak) {
+    const char text[] = "Quark is ready.";
+    message.generation_id = static_cast<std::uint64_t>(epoch);
+    message.text_length = sizeof(text) - 1;
+    std::memcpy(message.text, text, message.text_length);
+  }
   quark::ipc::AudioReply reply;
   quark::ipc::NamedClient client(quark::ipc::kAudioEndpoint);
   const quark::ipc::SendResult result = client.send(message, reply);

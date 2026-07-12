@@ -1,4 +1,5 @@
 QNX_SDP ?= /var/home/waaberi/qnx800
+FLITE_ROOT ?= /var/home/waaberi/qnx_workspace/flite-2.2-qnx
 QNX_TARGET_VARIANT ?= gcc_ntoaarch64le
 SDL_SYSROOT ?= ../third_party/qnxpi
 
@@ -43,6 +44,7 @@ QNX_CORE_SOURCES := $(CORE_SOURCES) src/camera/camera_capture.cpp \
 	src/ui/quark_ui.cpp src/app/quark_core_main.cpp $(IMGUI_SOURCES)
 QNX_AUDIO_SOURCES := src/ipc/protocol.cpp src/ipc/transport.cpp \
 	src/audio/arbiter.cpp src/audio/wav.cpp src/audio/pcm_device.cpp \
+	src/audio/flite_synthesizer.cpp \
 	src/audio/quark_audio_main.cpp
 QNX_AUDIOCTL_SOURCES := src/ipc/protocol.cpp src/ipc/transport.cpp \
 	src/audio/quark_audioctl_main.cpp
@@ -81,7 +83,10 @@ $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 
 $(QNX_AUDIO): $(QNX_AUDIO_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
-	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(QNX_AUDIO_SOURCES) -o $@ -lasound
+	$(QNX_CXX) $(QNX_CXXFLAGS) -DQUARK_HAVE_FLITE $(INCLUDES) \
+		-I$(FLITE_ROOT)/include $(QNX_AUDIO_SOURCES) -o $@ -lasound \
+		-L$(FLITE_ROOT)/lib -lflite_cmu_us_kal16 -lflite_usenglish \
+		-lflite_cmulex -lflite -lm
 
 $(QNX_AUDIOCTL): $(QNX_AUDIOCTL_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
