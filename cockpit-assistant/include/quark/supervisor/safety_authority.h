@@ -17,6 +17,8 @@ struct SafetyDecision {
 
 class SafetyAuthority {
  public:
+  static constexpr MonotonicNs kHeartbeatTimeoutNs = 2000000000ULL;
+
   explicit SafetyAuthority(MonotonicNs now_ns = 0) noexcept;
 
   void begin_core_boot(BootId boot_id, MonotonicNs now_ns) noexcept;

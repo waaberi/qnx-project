@@ -35,7 +35,6 @@
 
 namespace {
 
-constexpr quark::MonotonicNs kHeartbeatTimeoutNs = 750000000ULL;
 constexpr quark::MonotonicNs kReceiveTimeoutNs = 750000000ULL;
 constexpr quark::MonotonicNs kTerminateGraceNs = 100000000ULL;
 constexpr auto kAudioRetryInterval = std::chrono::milliseconds(50);
@@ -576,7 +575,8 @@ quark::supervisor::SafetyDecision force_core_failure(
   // tick() is the authority's fail-closed path. Advancing only its inspection
   // instant by one heartbeat timeout applies the same epoch/state transition
   // immediately when waitpid reports process exit.
-  return authority.tick(saturating_add(now_ns, kHeartbeatTimeoutNs));
+  return authority.tick(saturating_add(
+      now_ns, quark::supervisor::SafetyAuthority::kHeartbeatTimeoutNs));
 }
 
 bool set_receive_timeout() noexcept {

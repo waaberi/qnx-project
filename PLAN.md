@@ -100,16 +100,16 @@ Build a dedicated attention module inside `quark-core`.
 - Compute left-eye EAR from landmarks `(33, 160, 158, 133, 153, 144)` and right-eye EAR from `(362, 385, 387, 263, 373, 380)` using `(vertical_1 + vertical_2) / (2 * horizontal)`.
 - Compute `horizontal_pose` as `(distance(nose, left_outer_eye) - distance(nose, right_outer_eye)) / (distance(nose, left_outer_eye) + distance(nose, right_outer_eye))`, using nose `1` and eye corners `33/263`.
 - Compute `vertical_pose` as `(nose_y - eye_midpoint_y) / (chin_y - eye_midpoint_y)`, using nose `1`, the midpoint of eye corners `33/263`, and chin `152`.
-- During calibration, require one face with confidence at least `0.65`, both EAR values at least `0.18`, and 30 consecutive samples whose horizontal- and vertical-pose standard deviations are each below `0.08`.
+- During calibration, require one face with confidence at least `0.65`, both EAR values at least `0.18`, and a rolling window of 30 eligible samples whose horizontal- and vertical-pose standard deviations are each below `0.08`.
 - Do not reject calibration based on absolute pose. Store the median EAR and median pose scores as the neutral baseline, allowing an off-axis camera mount to calibrate correctly.
-- Reset the 30-sample calibration window whenever face confidence, eye openness, or pose stability fails. Report `MONITOR_UNAVAILABLE` until calibration succeeds.
+- Ignore ineligible frames without discarding valid calibration progress. When a full pose window is unstable, discard only its oldest sample and continue rolling. An explicit recalibration still clears the window. Report `MONITOR_UNAVAILABLE` until calibration succeeds.
 - Smooth EAR and both pose scores with a five-sample rolling median before evaluating transitions.
 
 #### Attention State
 
 | State | Meaning | Entry rule |
 | --- | --- | --- |
-| `MONITOR_UNAVAILABLE` | The system cannot currently make a trustworthy focus decision | Calibration is incomplete, the camera/model failed, or no fresh attention result arrived for 500 ms |
+| `MONITOR_UNAVAILABLE` | The system cannot currently make a trustworthy focus decision | Calibration is incomplete, the camera/model failed, or no fresh attention result arrived for one second |
 | `NOT_FOCUSED` | The monitor works, but the driver is not currently focused | No valid face for two seconds, both eyes closed for 1.5 seconds, or calibrated pose offset outside its limits for 1.5 seconds |
 | `FOCUSED` | The monitor works and the driver is focused | A valid face is present, both eyes are open, and calibrated pose offset is within its limits continuously for one second |
 
@@ -123,7 +123,7 @@ Build a dedicated attention module inside `quark-core`.
 
 | Current state | Qualified condition | Next state |
 | --- | --- | --- |
-| Any | Camera/model failure, stale result over 500 ms, or no completed calibration | `MONITOR_UNAVAILABLE` |
+| Any | Camera/model failure, stale result over one second, or no completed calibration | `MONITOR_UNAVAILABLE` |
 | `MONITOR_UNAVAILABLE` | Monitor healthy and calibrated, with a qualified not-focused condition | `NOT_FOCUSED` |
 | `MONITOR_UNAVAILABLE` | Monitor healthy and calibrated, with all focused conditions true for one second | `FOCUSED` |
 | `FOCUSED` | Any not-focused condition reaches its required duration | `NOT_FOCUSED` |
@@ -202,7 +202,7 @@ Build a small `quark-supervisor` process because HAM is not installed on the cur
 - The supervisor owns the named QNX endpoint `quark/supervisor`. It assigns a fresh 64-bit random boot ID each time it launches `quark-core` through `QUARK_BOOT_ID`; messages with an old or unknown boot ID are ignored.
 - Core sends a fixed-size `CORE_HELLO` after initialization, then a synchronous `CORE_HEARTBEAT` every 250 ms from the safety-control thread. Each heartbeat contains protocol version, boot ID, monotonic sequence number, send timestamp, current `AttentionState`, and flags for `CALIBRATING`, fresh camera data, and successful safety-loop progress.
 - Core sends `ATTENTION_STATE_CHANGED` immediately after committing a state transition, with the same header and the transition's monotonic timestamp. Bound this `MsgSend` to 200 ms with `TimerTimeout`. The supervisor replies only after it has advanced its safety epoch and synchronously applied the corresponding `SET_SAFETY_STATE` to audio; this is the warning path measured by the preemption deadline.
-- The supervisor uses a monotonic receive timeout and treats three missed heartbeat periods, 750 ms total, a send failure, process exit, or a heartbeat without fresh camera/safety-loop flags as core failure. It sets `MONITOR_UNAVAILABLE`, applies that state to audio, terminates the stale core if necessary, and starts a new boot ID.
+- The supervisor uses a monotonic receive timeout and treats eight missed heartbeat periods, two seconds total, a send failure, process exit, or a heartbeat without fresh camera/safety-loop flags as core failure. It sets `MONITOR_UNAVAILABLE`, applies that state to audio, terminates the stale core if necessary, and starts a new boot ID.
 - During initial calibration, valid heartbeats with `CALIBRATING` retain the ten-second silent grace period. A core fault, stale camera flag, explicit camera/model error, or grace-period expiry ends the silence immediately.
 - The supervisor is the sole owner of the effective safety state and safety epoch. It accepts state changes only from the current healthy boot ID and sends all audio state changes in epoch order, so a delayed `FOCUSED` report or stale clear can never override a newer failure warning.
 - `quark-audio` sends `AUDIO_READY` to `quark/supervisor` after recreating its endpoint and opening/preloading the audio device. The supervisor then reconnects, replays the current safety state, waits for its acknowledgement, and only then marks audio healthy.

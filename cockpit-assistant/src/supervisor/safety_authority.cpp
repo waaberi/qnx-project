@@ -6,7 +6,6 @@ namespace quark {
 namespace supervisor {
 namespace {
 
-constexpr MonotonicNs kHeartbeatTimeoutNs = 750000000ULL;
 constexpr MonotonicNs kCalibrationGraceNs = 10000000000ULL;
 
 MonotonicNs saturating_add(MonotonicNs left, MonotonicNs right) noexcept {
@@ -109,7 +108,7 @@ SafetyDecision SafetyAuthority::tick(MonotonicNs now_ns) noexcept {
     return decision(false);
   }
   if (now_ns >= last_heartbeat_ns_ &&
-      now_ns - last_heartbeat_ns_ >= kHeartbeatTimeoutNs) {
+      now_ns - last_heartbeat_ns_ >= SafetyAuthority::kHeartbeatTimeoutNs) {
     return fail_core();
   }
   if (grace_active_ && now_ns >= grace_deadline_ns_) {

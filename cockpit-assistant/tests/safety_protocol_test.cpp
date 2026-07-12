@@ -49,19 +49,20 @@ int main() {
   assert(focused.state == AttentionState::Focused);
   assert(focused.epoch == 1);
 
-  const auto failure = authority.tick(1250000000ULL);
+  assert(!authority.tick(2499999999ULL).send_to_audio);
+  const auto failure = authority.tick(2500000000ULL);
   assert(failure.send_to_audio);
   assert(failure.core_failed);
   assert(failure.state == AttentionState::MonitorUnavailable);
   assert(failure.epoch == 2);
-  assert(!authority.tick(2000000000ULL).send_to_audio);
+  assert(!authority.tick(3000000000ULL).send_to_audio);
 
-  authority.begin_core_boot(55, 3000000000ULL);
+  authority.begin_core_boot(55, 4000000000ULL);
   hello.boot_id = 44;
   hello.sequence = 1;
-  assert(!authority.on_core_hello(hello, 3000000100ULL).send_to_audio);
-  assert(!authority.tick(3750000000ULL).send_to_audio);
-  const auto startup_failure = authority.tick(13000000000ULL);
+  assert(!authority.on_core_hello(hello, 4000000100ULL).send_to_audio);
+  assert(!authority.tick(6000000000ULL).send_to_audio);
+  const auto startup_failure = authority.tick(14000000000ULL);
   assert(startup_failure.send_to_audio);
   assert(startup_failure.core_failed);
   assert(startup_failure.state == AttentionState::MonitorUnavailable);

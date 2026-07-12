@@ -67,7 +67,6 @@ bool AttentionCalibration::add_sample(const AttentionMeasurement& measurement) {
     }
 
     if (!sample_is_eligible(measurement)) {
-        clear_window();
         return false;
     }
 
@@ -85,7 +84,9 @@ bool AttentionCalibration::add_sample(const AttentionMeasurement& measurement) {
             population_standard_deviation(vertical_pose_) <
                     kMaximumPoseStandardDeviation;
     if (!stable) {
-        clear_window();
+        ear_.erase(ear_.begin());
+        horizontal_pose_.erase(horizontal_pose_.begin());
+        vertical_pose_.erase(vertical_pose_.begin());
         return false;
     }
 

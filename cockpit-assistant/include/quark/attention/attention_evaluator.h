@@ -33,7 +33,7 @@ public:
     static constexpr double kForwardHorizontalOffset = 0.30;
     static constexpr double kForwardVerticalOffset = 0.18;
 
-    static constexpr std::chrono::milliseconds kStaleResultDuration{500};
+    static constexpr std::chrono::milliseconds kStaleResultDuration{1000};
     static constexpr std::chrono::milliseconds kNoFaceDuration{2000};
     static constexpr std::chrono::milliseconds kEyesClosedDuration{1500};
     static constexpr std::chrono::milliseconds kPoseAwayDuration{1500};

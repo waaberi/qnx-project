@@ -119,8 +119,10 @@ void test_calibration_contract() {
     AttentionMeasurement closed = sample(11);
     closed.left_ear = 0.17;
     calibration.add_sample(closed);
-    check(calibration.sample_count() == 0,
-          "closed eye resets the entire calibration window");
+    check(calibration.sample_count() == 10,
+          "an ineligible frame preserves valid calibration progress");
+
+    calibration.reset();
 
     for (int index = 0; index < 29; ++index) {
         calibration.add_sample(sample(20 + index, 0.28, 0.32,
@@ -128,8 +130,10 @@ void test_calibration_contract() {
     }
     calibration.add_sample(sample(50, 0.28, 0.32, 0.20, 0.20));
     check(!calibration.complete(), "unstable pose cannot complete calibration");
-    check(calibration.sample_count() == 0,
-          "unstable 30-sample pose window is reset");
+    check(calibration.sample_count() == 29,
+          "unstable pose advances a rolling calibration window");
+
+    calibration.reset();
 
     for (int index = 0; index < 30; ++index) {
         const double jitter = static_cast<double>((index % 3) - 1) * 0.005;
@@ -239,12 +243,12 @@ void test_no_face_and_stale_result_rules() {
     check(missing.snapshot.state == AttentionState::NotFocused,
           "no valid face for two seconds enters NOT_FOCUSED");
 
-    AttentionEvaluation at_boundary = evaluator.poll(at_ms(now + 500));
+    AttentionEvaluation at_boundary = evaluator.poll(at_ms(now + 1000));
     check(at_boundary.snapshot.state == AttentionState::NotFocused,
-          "result is still fresh at exactly 500 ms");
-    AttentionEvaluation stale = evaluator.poll(at_ms(now + 501));
+          "result is still fresh at exactly one second");
+    AttentionEvaluation stale = evaluator.poll(at_ms(now + 1001));
     check(stale.snapshot.state == AttentionState::MonitorUnavailable,
-          "result older than 500 ms immediately becomes unavailable");
+          "result older than one second immediately becomes unavailable");
     check(stale.event_emitted, "stale result emits unavailable event");
 }
 
