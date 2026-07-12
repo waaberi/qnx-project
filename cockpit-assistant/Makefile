@@ -29,7 +29,8 @@ IMGUI_SOURCES := \
 	third_party/imgui/backends/imgui_impl_sdl3.cpp \
 	third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
 
-QNX_CORE_SOURCES := $(CORE_SOURCES) src/ui/quark_ui.cpp src/app/quark_core_main.cpp $(IMGUI_SOURCES)
+QNX_CORE_SOURCES := $(CORE_SOURCES) src/camera/camera_capture.cpp \
+	src/ui/quark_ui.cpp src/app/quark_core_main.cpp $(IMGUI_SOURCES)
 TEST_SOURCES := $(sort $(wildcard tests/*_test.cpp tests/*_tests.cpp))
 TEST_BINS := $(patsubst tests/%.cpp,$(HOST_TEST_DIR)/%,$(TEST_SOURCES))
 
@@ -37,6 +38,7 @@ INCLUDES := -Iinclude
 IMGUI_INCLUDES := -Ithird_party/imgui -Ithird_party/imgui/backends
 SDL_INCLUDES := -I$(SDL_SYSROOT)/usr/include
 SDL_LIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3
+CAMERA_LIBS := -lcamapi
 
 .PHONY: all host-test qnx-core models warnings deploy-core clean
 
@@ -53,7 +55,7 @@ qnx-core: $(QNX_CORE)
 $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
 	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
-		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS)
+		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS)
 
 models:
 	./tools/fetch_models.sh

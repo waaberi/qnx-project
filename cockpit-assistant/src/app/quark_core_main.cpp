@@ -1,12 +1,14 @@
 #include <SDL3/SDL.h>
 
 #include <cstdlib>
+#include <cstdint>
 #include <cstring>
 #include <string>
 
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
+#include "quark/camera/camera_capture.h"
 #include "quark/ui/quark_ui.h"
 
 namespace {
@@ -25,10 +27,20 @@ int frame_limit(int argc, char** argv) {
   return 0;
 }
 
+bool has_flag(int argc, char** argv, const char* flag) noexcept {
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], flag) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   const int maximum_frames = frame_limit(argc, argv);
+  const bool require_camera = has_flag(argc, argv, "--require-camera");
   if (maximum_frames < 0) {
     SDL_Log("usage: %s [--frames positive-integer]", argv[0]);
     return EXIT_FAILURE;
@@ -73,12 +85,21 @@ int main(int argc, char** argv) {
   }
 
   quark::ui::QuarkUi ui;
+  quark::camera::CameraCapture camera;
+  SDL_Texture* camera_texture = nullptr;
+  std::uint64_t observed_frame_id = 0;
+  quark::camera::RgbaFrame camera_frame;
+  const bool camera_started = camera.start();
   quark::ui::FrameState state;
   state.attention_state = quark::AttentionState::MonitorUnavailable;
   state.assistant_allowed = false;
-  state.block_reason = "Camera and attention inference are not initialized";
+  state.block_reason = camera_started ? "Attention inference is not initialized"
+                                      : camera.error();
   state.assistant_status = "Disabled (fail-closed)";
-  state.unavailable_components = {"camera", "attention monitor", "speech", "LLM", "TTS"};
+  state.unavailable_components = {"attention monitor", "speech", "LLM", "TTS"};
+  if (!camera_started) {
+    state.unavailable_components.insert(state.unavailable_components.begin(), "camera");
+  }
 
   bool running = true;
   int rendered_frames = 0;
@@ -89,6 +110,37 @@ int main(int argc, char** argv) {
       if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
         running = false;
       }
+    }
+
+    if (camera.latest(observed_frame_id, camera_frame)) {
+      if (!state.camera_frame_available) {
+        SDL_Log("camera frame available: %dx%d", camera_frame.width,
+                camera_frame.height);
+      }
+      if (camera_texture == nullptr || state.camera_width != camera_frame.width ||
+          state.camera_height != camera_frame.height) {
+        if (camera_texture != nullptr) {
+          SDL_DestroyTexture(camera_texture);
+        }
+        camera_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
+                                           SDL_TEXTUREACCESS_STREAMING,
+                                           camera_frame.width, camera_frame.height);
+      }
+      if (camera_texture != nullptr &&
+          SDL_UpdateTexture(camera_texture, nullptr, camera_frame.pixels.data(),
+                            camera_frame.width * 4)) {
+        state.camera_frame_available = true;
+        state.camera_texture_id = static_cast<std::uint64_t>(
+            reinterpret_cast<std::uintptr_t>(camera_texture));
+        state.camera_width = camera_frame.width;
+        state.camera_height = camera_frame.height;
+      }
+    }
+    if (!camera.healthy()) {
+      state.camera_frame_available = false;
+      state.attention_state = quark::AttentionState::MonitorUnavailable;
+      state.assistant_allowed = false;
+      state.block_reason = camera.error();
     }
 
     ImGui_ImplSDLRenderer3_NewFrame();
@@ -115,8 +167,15 @@ int main(int argc, char** argv) {
   ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
+  camera.stop();
+  if (camera_texture != nullptr) {
+    SDL_DestroyTexture(camera_texture);
+  }
   SDL_DestroyRenderer(renderer);
   SDL_DestroyWindow(window);
   SDL_Quit();
+  if (require_camera && observed_frame_id == 0) {
+    return EXIT_FAILURE;
+  }
   return EXIT_SUCCESS;
 }
