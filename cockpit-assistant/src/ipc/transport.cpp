@@ -1,6 +1,7 @@
 #include "quark/ipc/transport.h"
 
 #include <cerrno>
+#include <cstring>
 #include <utility>
 
 #if defined(__QNXNTO__)
@@ -76,6 +77,7 @@ ReceiveResult NamedServer::receive(ReceiveBuffer& buffer) noexcept {
   }
 #if defined(__QNXNTO__)
   const auto* attachment = static_cast<const name_attach_t*>(attachment_);
+  std::memset(buffer.data(), 0, buffer.size());
   const rcvid_t receive_id =
       MsgReceive(attachment->chid, buffer.data(), buffer.size(), nullptr);
   if (receive_id < 0) {

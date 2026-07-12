@@ -15,7 +15,7 @@ SDL_SYSROOT ?= third_party/qnxpi
 SDL_CFLAGS := -I$(SDL_SYSROOT)/usr/include
 SDL_LDLIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3 -liconv -lm
 
-.PHONY: all clean deploy quark quark-test quark-models quark-warnings deploy-quark-core
+.PHONY: all clean deploy quark quark-test quark-models quark-warnings deploy-quark-core deploy-quark-audio
 
 all: $(BIN)
 
@@ -51,6 +51,9 @@ quark-warnings:
 
 deploy-quark-core:
 	$(MAKE) -C cockpit-assistant deploy-core
+
+deploy-quark-audio:
+	$(MAKE) -C cockpit-assistant deploy-audio
 
 clean:
 	rm -rf $(BUILD_DIR)

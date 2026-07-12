@@ -12,11 +12,14 @@ BUILD_DIR ?= build
 HOST_TEST_DIR := $(BUILD_DIR)/host-tests
 QNX_BUILD_DIR := $(BUILD_DIR)/qnx-aarch64
 QNX_CORE := $(QNX_BUILD_DIR)/quark-core
+QNX_AUDIO := $(QNX_BUILD_DIR)/quark-audio
+QNX_AUDIOCTL := $(QNX_BUILD_DIR)/quark-audioctl
 
 CORE_SOURCES := \
 	src/ipc/protocol.cpp \
 	src/ipc/transport.cpp \
 	src/audio/arbiter.cpp \
+	src/audio/wav.cpp \
 	src/supervisor/safety_authority.cpp \
 	$(wildcard src/attention/*.cpp) \
 	$(wildcard src/assistant/*.cpp)
@@ -31,6 +34,11 @@ IMGUI_SOURCES := \
 
 QNX_CORE_SOURCES := $(CORE_SOURCES) src/camera/camera_capture.cpp \
 	src/ui/quark_ui.cpp src/app/quark_core_main.cpp $(IMGUI_SOURCES)
+QNX_AUDIO_SOURCES := src/ipc/protocol.cpp src/ipc/transport.cpp \
+	src/audio/arbiter.cpp src/audio/wav.cpp src/audio/pcm_device.cpp \
+	src/audio/quark_audio_main.cpp
+QNX_AUDIOCTL_SOURCES := src/ipc/protocol.cpp src/ipc/transport.cpp \
+	src/audio/quark_audioctl_main.cpp
 TEST_SOURCES := $(sort $(wildcard tests/*_test.cpp tests/*_tests.cpp))
 TEST_BINS := $(patsubst tests/%.cpp,$(HOST_TEST_DIR)/%,$(TEST_SOURCES))
 
@@ -40,9 +48,9 @@ SDL_INCLUDES := -I$(SDL_SYSROOT)/usr/include
 SDL_LIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3
 CAMERA_LIBS := -lcamapi
 
-.PHONY: all host-test qnx-core models warnings deploy-core clean
+.PHONY: all host-test qnx-core qnx-audio models warnings deploy-core deploy-audio clean
 
-all: host-test qnx-core
+all: host-test qnx-core qnx-audio
 
 host-test: $(TEST_BINS)
 	@set -e; for test in $(TEST_BINS); do printf 'RUN %s\n' "$$test"; "$$test"; done
@@ -52,10 +60,20 @@ $(HOST_TEST_DIR)/%: tests/%.cpp $(CORE_SOURCES) | $(HOST_TEST_DIR)
 
 qnx-core: $(QNX_CORE)
 
+qnx-audio: $(QNX_AUDIO) $(QNX_AUDIOCTL)
+
 $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
 	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
 		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS)
+
+$(QNX_AUDIO): $(QNX_AUDIO_SOURCES) | $(QNX_BUILD_DIR)
+	. "$(QNX_SDP)/qnxsdp-env.sh"; \
+	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(QNX_AUDIO_SOURCES) -o $@ -lasound
+
+$(QNX_AUDIOCTL): $(QNX_AUDIOCTL_SOURCES) | $(QNX_BUILD_DIR)
+	. "$(QNX_SDP)/qnxsdp-env.sh"; \
+	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(QNX_AUDIOCTL_SOURCES) -o $@
 
 models:
 	./tools/fetch_models.sh
@@ -67,6 +85,11 @@ deploy-core: $(QNX_CORE)
 	sshpass -p qnxuser scp -F none \
 		-o PubkeyAuthentication=no -o PreferredAuthentications=password \
 		$(QNX_CORE) qnxuser@qnxpi:quark-core
+
+deploy-audio: $(QNX_AUDIO)
+	sshpass -p qnxuser scp -F none \
+		-o PubkeyAuthentication=no -o PreferredAuthentications=password \
+		$(QNX_AUDIO) $(QNX_AUDIOCTL) qnxuser@qnxpi:
 
 $(HOST_TEST_DIR) $(QNX_BUILD_DIR):
 	mkdir -p $@
