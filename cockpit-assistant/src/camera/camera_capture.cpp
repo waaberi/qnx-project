@@ -1,6 +1,7 @@
 #include "quark/camera/camera_capture.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -32,6 +33,101 @@ bool dimensions_valid(std::uint32_t width, std::uint32_t height) noexcept {
          static_cast<std::uint64_t>(width) * height <=
              std::numeric_limits<std::size_t>::max() / 4U;
 }
+
+#ifdef __QNXNTO__
+
+struct CameraMode {
+  camera_frametype_t format{CAMERA_FRAMETYPE_UNSPECIFIED};
+  camera_res_t resolution{};
+};
+
+std::uint64_t dimension_distance(const camera_res_t& resolution,
+                                 int preferred_width,
+                                 int preferred_height) noexcept {
+  const auto width = static_cast<std::uint64_t>(resolution.width);
+  const auto height = static_cast<std::uint64_t>(resolution.height);
+  const auto requested_width = static_cast<std::uint64_t>(preferred_width);
+  const auto requested_height = static_cast<std::uint64_t>(preferred_height);
+  const std::uint64_t width_distance =
+      width > requested_width ? width - requested_width : requested_width - width;
+  const std::uint64_t height_distance = height > requested_height
+                                            ? height - requested_height
+                                            : requested_height - height;
+  return width_distance + height_distance;
+}
+
+bool contains_format(const std::vector<camera_frametype_t>& formats,
+                     camera_frametype_t format) {
+  return std::find(formats.begin(), formats.end(), format) != formats.end();
+}
+
+bool select_camera_mode(camera_handle_t handle, int preferred_width,
+                        int preferred_height, CameraMode& selected,
+                        int& error) {
+  std::uint32_t format_count = 0;
+  error = camera_get_supported_vf_frame_types(handle, 0, &format_count, nullptr);
+  if (error != CAMERA_EOK || format_count == 0) {
+    if (error == CAMERA_EOK) error = ENOTSUP;
+    return false;
+  }
+  std::vector<camera_frametype_t> formats(format_count);
+  std::uint32_t returned_formats = format_count;
+  error = camera_get_supported_vf_frame_types(
+      handle, format_count, &returned_formats, formats.data());
+  if (error != CAMERA_EOK) {
+    return false;
+  }
+  formats.resize(std::min(format_count, returned_formats));
+
+  constexpr std::array<camera_frametype_t, 3> kPreferredFormats = {
+      CAMERA_FRAMETYPE_BGR8888,
+      CAMERA_FRAMETYPE_RGB8888,
+      CAMERA_FRAMETYPE_NV12,
+  };
+  for (camera_frametype_t format : kPreferredFormats) {
+    if (!contains_format(formats, format)) {
+      continue;
+    }
+    std::uint32_t resolution_count = 0;
+    error = camera_get_specified_vf_resolutions(handle, format, 0,
+                                                &resolution_count, nullptr);
+    if (error != CAMERA_EOK || resolution_count == 0) {
+      continue;
+    }
+    std::vector<camera_res_t> resolutions(resolution_count);
+    std::uint32_t returned_resolutions = resolution_count;
+    error = camera_get_specified_vf_resolutions(
+        handle, format, resolution_count, &returned_resolutions,
+        resolutions.data());
+    if (error != CAMERA_EOK || returned_resolutions == 0) {
+      continue;
+    }
+    resolutions.resize(std::min(resolution_count, returned_resolutions));
+    const auto best = std::min_element(
+        resolutions.begin(), resolutions.end(),
+        [&](const camera_res_t& first, const camera_res_t& second) {
+          const std::uint64_t first_distance =
+              dimension_distance(first, preferred_width, preferred_height);
+          const std::uint64_t second_distance =
+              dimension_distance(second, preferred_width, preferred_height);
+          if (first_distance != second_distance) {
+            return first_distance < second_distance;
+          }
+          return static_cast<std::uint64_t>(first.width) * first.height <
+                 static_cast<std::uint64_t>(second.width) * second.height;
+        });
+    if (best != resolutions.end() &&
+        dimensions_valid(best->width, best->height)) {
+      selected.format = format;
+      selected.resolution = *best;
+      return true;
+    }
+  }
+  error = ENOTSUP;
+  return false;
+}
+
+#endif
 
 }  // namespace
 
@@ -71,20 +167,19 @@ bool CameraCapture::start(unsigned int camera_index, int width, int height) {
     return false;
   }
 
-  camera_frametype_t format = CAMERA_FRAMETYPE_BGR8888;
-  result = camera_set_vf_property(handle_, CAMERA_IMGPROP_CREATEWINDOW, 0,
-                                  CAMERA_IMGPROP_WIDTH, width,
-                                  CAMERA_IMGPROP_HEIGHT, height,
-                                  CAMERA_IMGPROP_FORMAT, format);
-  if (result != CAMERA_EOK) {
-    format = CAMERA_FRAMETYPE_NV12;
-    result = camera_set_vf_property(handle_, CAMERA_IMGPROP_CREATEWINDOW, 0,
-                                    CAMERA_IMGPROP_WIDTH, width,
-                                    CAMERA_IMGPROP_HEIGHT, height,
-                                    CAMERA_IMGPROP_FORMAT, format);
-  }
-  if (result != CAMERA_EOK) {
+  CameraMode mode;
+  if (!select_camera_mode(handle_, width, height, mode, result)) {
     fail("no supported Quark camera format", result);
+    stop();
+    return false;
+  }
+  result = camera_set_vf_property(
+      handle_, CAMERA_IMGPROP_CREATEWINDOW, 0,
+      CAMERA_IMGPROP_WIDTH, mode.resolution.width,
+      CAMERA_IMGPROP_HEIGHT, mode.resolution.height,
+      CAMERA_IMGPROP_FORMAT, mode.format);
+  if (result != CAMERA_EOK) {
+    fail("selected Quark camera mode failed", result);
     stop();
     return false;
   }
