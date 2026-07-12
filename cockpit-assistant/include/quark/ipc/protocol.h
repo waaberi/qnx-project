@@ -36,6 +36,10 @@ enum HealthFlag : std::uint32_t {
   ExplicitMonitorFailure = 1U << 3U,
 };
 
+enum AudioStatusFlag : std::uint16_t {
+  ConversationActive = 1U << 0U,
+};
+
 enum class ReplyStatus : std::int32_t {
   Ok = 0,
   InvalidVersion = 1,
@@ -59,7 +63,7 @@ struct AudioControlMessage {
 
 struct AudioReply {
   std::uint16_t protocol_version{kProtocolVersion};
-  std::uint16_t reserved{0};
+  std::uint16_t status_flags{0};
   ReplyStatus status{ReplyStatus::Ok};
   std::uint64_t applied_safety_epoch{0};
   GenerationId generation_id{0};

@@ -2,6 +2,7 @@ QNX_SDP ?= /var/home/waaberi/qnx800
 FLITE_ROOT ?= /var/home/waaberi/qnx_workspace/flite-2.2-qnx
 TFLITE_SOURCE ?= /var/home/waaberi/qnx_workspace/tensorflow
 TFLITE_BUILD ?= /var/home/waaberi/qnx_workspace/build-files/ports/tensorflow/nto-aarch64-le/build
+WHISPER_ROOT ?= /var/home/waaberi/qnx_workspace/whisper-qnx/install-qnx
 QNX_TARGET_VARIANT ?= gcc_ntoaarch64le
 SDL_SYSROOT ?= ../third_party/qnxpi
 
@@ -68,6 +69,9 @@ TFLITE_RPATH_LINK := $(shell find $(TFLITE_BUILD) -type f -name '*.so*' \
 	-printf '%h\n' 2>/dev/null | sort -u | paste -sd: -)
 TFLITE_LIBS := -L$(TFLITE_BUILD) \
 	-Wl,-rpath-link,$(TFLITE_RPATH_LINK) -ltensorflow-lite
+WHISPER_INCLUDES := -isystem $(WHISPER_ROOT)/include
+WHISPER_LIBS := -L$(WHISPER_ROOT)/lib -lwhisper -lggml -lggml-cpu \
+	-lggml-base -lm
 
 .PHONY: all host-test qnx-core qnx-audio qnx-supervisor models warnings deploy-core deploy-audio clean
 
@@ -88,8 +92,9 @@ qnx-supervisor: $(QNX_SUPERVISOR)
 $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
 	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
-		$(TFLITE_INCLUDES) $(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) \
-		$(CAMERA_LIBS) $(TFLITE_LIBS) -lasound -lsocket
+		$(TFLITE_INCLUDES) $(WHISPER_INCLUDES) $(QNX_CORE_SOURCES) -o $@ \
+		$(SDL_LIBS) $(CAMERA_LIBS) $(TFLITE_LIBS) $(WHISPER_LIBS) \
+		-lasound -lsocket
 
 $(QNX_AUDIO): $(QNX_AUDIO_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \

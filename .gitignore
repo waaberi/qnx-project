@@ -5,4 +5,5 @@ cockpit-assistant/nto/**/o.le.g/
 *.dep
 cockpit-assistant/build/
 cockpit-assistant/models/*.tflite
+cockpit-assistant/models/*.bin
 cockpit-assistant/mlModels/tflite/*.tflite

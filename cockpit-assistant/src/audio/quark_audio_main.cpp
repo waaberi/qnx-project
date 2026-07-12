@@ -109,6 +109,9 @@ class AudioService {
                                        : quark::ipc::ReplyStatus::InternalError;
       std::lock_guard<std::mutex> lock(mutex_);
       reply.applied_safety_epoch = arbiter_.safety_epoch();
+      if (arbiter_.conversation_active()) {
+        reply.status_flags |= quark::ipc::ConversationActive;
+      }
       return reply;
     }
     if (message.command == quark::ipc::AudioCommand::SpeakText) {
@@ -122,6 +125,7 @@ class AudioService {
       pending_tts_generation_ = message.generation_id;
       conversation_samples_.clear();
       tts_condition_.notify_all();
+      reply.status_flags |= quark::ipc::ConversationActive;
       return reply;
     }
 

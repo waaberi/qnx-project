@@ -26,6 +26,7 @@ namespace {
 
 constexpr auto kSafetyPollPeriod = std::chrono::milliseconds(10);
 constexpr auto kHelloRetryPeriod = std::chrono::milliseconds(50);
+constexpr auto kInferencePeriod = std::chrono::milliseconds(100);
 
 MonotonicNs to_nanoseconds(MonotonicTime time) noexcept {
   const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -367,6 +368,15 @@ class AttentionMonitor::Impl {
         ++status_.inferred_frames;
       }
       work_condition_.notify_all();
+
+      // Cap inference at ten results per second. This is ample for monotonic
+      // safety timers and leaves bounded CPU capacity for STT and the LLM.
+      const MonotonicTime next_inference =
+          MonotonicClock::now() + kInferencePeriod;
+      std::unique_lock<std::mutex> lock(work_mutex_);
+      work_condition_.wait_until(lock, next_inference, [&] {
+        return stop_requested_.load(std::memory_order_acquire);
+      });
     }
   }
 

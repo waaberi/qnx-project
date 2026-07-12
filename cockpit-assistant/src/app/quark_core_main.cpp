@@ -6,13 +6,16 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include "quark/assistant/command_router.h"
 #include "quark/assistant/local_assistant.h"
+#include "quark/assistant/transcript_gate.h"
 #include "quark/assistant/voice_capture.h"
+#include "quark/assistant/whisper_transcriber.h"
 #include "quark/attention/attention_monitor.h"
 #include "quark/camera/camera_capture.h"
 #include "quark/ipc/protocol.h"
@@ -42,6 +45,13 @@ bool has_flag(int argc, char** argv, const char* flag) noexcept {
     }
   }
   return false;
+}
+
+std::uint64_t monotonic_ms() noexcept {
+  return static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
 }
 
 }  // namespace
@@ -100,6 +110,8 @@ int main(int argc, char** argv) {
           "models/face_landmark.tflite",
       }});
   quark::assistant::VoiceCapture voice;
+  quark::assistant::WhisperTranscriber transcriber;
+  quark::assistant::TranscriptGate transcript_gate;
   quark::assistant::LocalAssistant assistant;
   quark::ipc::NamedClient audio_client(quark::ipc::kAudioEndpoint);
   SDL_Texture* camera_texture = nullptr;
@@ -111,6 +123,8 @@ int main(int argc, char** argv) {
     monitor.report_camera_failure(camera.error());
   }
   const bool voice_started = voice.start();
+  const bool transcriber_started =
+      transcriber.start("models/ggml-tiny.en-q5_1.bin");
   const bool assistant_worker_started = assistant.start();
   quark::ui::FrameState state;
   state.attention_state = quark::AttentionState::MonitorUnavailable;
@@ -119,8 +133,10 @@ int main(int argc, char** argv) {
                            ? "Calibrating driver attention"
                            : monitor.status().error;
   state.assistant_status = "Disabled (fail-closed)";
-  state.unavailable_components = {"attention monitor", "speech transcription",
-                                  "LLM", "TTS"};
+  if (!monitor_started) {
+    state.unavailable_components.push_back("attention monitor: " +
+                                           monitor.status().error);
+  }
   if (!camera_started) {
     state.unavailable_components.insert(state.unavailable_components.begin(), "camera");
   }
@@ -128,16 +144,26 @@ int main(int argc, char** argv) {
     state.unavailable_components.insert(state.unavailable_components.begin(),
                                         "microphone: " + voice.error());
   }
+  if (!transcriber_started) {
+    state.unavailable_components.push_back("speech transcription: " +
+                                           transcriber.error());
+  }
   if (!assistant_worker_started) {
     state.unavailable_components.push_back("assistant worker");
   }
   std::string last_answer;
+  std::string stt_error;
+  bool audio_conversation_active = false;
+  auto next_audio_status_poll = std::chrono::steady_clock::now();
   auto next_attention_log =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   bool resume_required = false;
   quark::AttentionState observed_attention_state = state.attention_state;
   auto cancel_conversation = [&] {
     assistant.cancel();
+    transcriber.cancel();
+    audio_conversation_active = false;
+    voice.set_tts_playing(false);
     quark::ipc::AudioControlMessage cancel;
     cancel.command = quark::ipc::AudioCommand::CancelConversation;
     quark::ipc::AudioReply reply;
@@ -155,8 +181,47 @@ int main(int argc, char** argv) {
         std::min(answer.size(), quark::ipc::kMaxAssistantBytes));
     std::memcpy(message.text, answer.data(), message.text_length);
     quark::ipc::AudioReply reply;
-    (void)audio_client.send(message, reply,
-                            quark::ipc::RetryPolicy::ReconnectOnce);
+    const quark::ipc::SendResult sent = audio_client.send(
+        message, reply, quark::ipc::RetryPolicy::ReconnectOnce);
+    if (sent.sent && sent.reply_status == 0 &&
+        reply.status == quark::ipc::ReplyStatus::Ok) {
+      audio_conversation_active = true;
+      voice.set_tts_playing(true);
+      transcript_gate.on_tts_playback_started();
+    }
+  };
+  auto route_request = [&](const std::string& request) {
+    const auto command =
+        quark::assistant::parse_deterministic_command(request);
+    if (command == quark::assistant::DeterministicCommand::resume) {
+      if (state.attention_state == quark::AttentionState::Focused) {
+        resume_required = false;
+        state.assistant_allowed = true;
+        state.block_reason.clear();
+      }
+      return;
+    }
+    if (!state.assistant_allowed) return;
+
+    state.conversation.push_back({true, request});
+    if (command == quark::assistant::DeterministicCommand::status) {
+      publish_answer("Driver monitor focused. Local assistant ready.", 1);
+    } else if (command == quark::assistant::DeterministicCommand::repeat) {
+      publish_answer(last_answer, 1);
+    } else if (command == quark::assistant::DeterministicCommand::mute) {
+      state.muted = true;
+      transcript_gate.on_mute();
+      transcriber.cancel();
+      voice.set_muted(true);
+    } else if (command == quark::assistant::DeterministicCommand::clear) {
+      state.conversation.clear();
+    } else if (command ==
+               quark::assistant::DeterministicCommand::recalibrate) {
+      resume_required = false;
+      monitor.request_recalibration();
+    } else if (command == quark::assistant::DeterministicCommand::none) {
+      (void)assistant.submit(request);
+    }
   };
 
   bool running = true;
@@ -203,6 +268,25 @@ int main(int argc, char** argv) {
     const quark::attention::AttentionMonitorStatus monitor_status =
         monitor.status();
     const auto attention_log_time = std::chrono::steady_clock::now();
+    if (attention_log_time >= next_audio_status_poll) {
+      quark::ipc::AudioControlMessage ping;
+      ping.command = quark::ipc::AudioCommand::Ping;
+      quark::ipc::AudioReply reply;
+      const quark::ipc::SendResult sent = audio_client.send(
+          ping, reply, quark::ipc::RetryPolicy::ReconnectOnce);
+      if (sent.sent && sent.reply_status == 0 &&
+          reply.status == quark::ipc::ReplyStatus::Ok) {
+        const bool active =
+            (reply.status_flags & quark::ipc::ConversationActive) != 0U;
+        if (active && !audio_conversation_active) {
+          transcript_gate.on_tts_playback_started();
+        }
+        audio_conversation_active = active;
+        voice.set_tts_playing(active);
+      }
+      next_audio_status_poll =
+          attention_log_time + std::chrono::milliseconds(100);
+    }
     if (attention_log_time >= next_attention_log) {
       SDL_Log("attention health state=%s fresh=%s calibrating=%s "
               "submitted=%llu inferred=%llu samples=%llu error=%s",
@@ -232,6 +316,7 @@ int main(int argc, char** argv) {
         if (state.attention_state == quark::AttentionState::NotFocused) {
           resume_required = true;
         }
+        transcript_gate.on_safety_preemption();
         cancel_conversation();
       }
     }
@@ -255,9 +340,53 @@ int main(int argc, char** argv) {
     }
     voice.set_muted(state.muted ||
                     state.attention_state != quark::AttentionState::Focused);
-    state.microphone_state = voice.state();
-    state.assistant_status = assistant.busy() ? "Thinking" :
-        (state.assistant_allowed ? "Ready" : "Disabled (fail-closed)");
+    transcript_gate.expire(monotonic_ms());
+    if (auto segment = voice.take_completed_segment()) {
+      if (!state.muted &&
+          state.attention_state == quark::AttentionState::Focused) {
+        transcriber.submit(std::move(*segment));
+      }
+    }
+    if (const auto transcription = transcriber.take_result()) {
+      if (transcription->complete) {
+        stt_error.clear();
+        const quark::assistant::TranscriptGateResult accepted =
+            transcript_gate.accept(transcription->text, monotonic_ms());
+        state.transcript = accepted.normalized_transcript;
+        if (accepted.contained_wake_phrase &&
+            state.attention_state == quark::AttentionState::Focused) {
+          resume_required = false;
+          state.assistant_allowed = true;
+          state.block_reason.clear();
+        }
+        if (accepted.disposition ==
+            quark::assistant::TranscriptDisposition::request) {
+          route_request(accepted.request_text);
+        }
+      } else {
+        stt_error = transcription->error;
+      }
+    }
+    if (transcriber.busy()) {
+      state.microphone_state = quark::MicrophoneState::Transcribing;
+    } else if (transcript_gate.state() ==
+               quark::assistant::WakeGateState::follow_up) {
+      state.microphone_state = quark::MicrophoneState::FollowUp;
+    } else {
+      state.microphone_state = voice.state();
+    }
+    if (!transcriber.healthy() && !transcriber.error().empty()) {
+      stt_error = transcriber.error();
+    }
+    state.assistant_status = assistant.busy()
+                                 ? "Thinking"
+                                 : (!stt_error.empty()
+                                        ? "STT unavailable: " + stt_error
+                                        : (!transcriber.healthy()
+                                               ? "Loading speech model"
+                                               : (state.assistant_allowed
+                                                      ? "Ready"
+                                                      : "Disabled (fail-closed)")));
     if (const auto response = assistant.take_response()) {
       if (response->complete) {
         publish_answer(response->text, response->generation_id);
@@ -272,10 +401,15 @@ int main(int argc, char** argv) {
     const quark::ui::Actions actions = ui.render(state);
     if (actions.toggle_mute) {
       state.muted = !state.muted;
+      if (state.muted) {
+        transcript_gate.on_mute();
+        transcriber.cancel();
+      }
       voice.set_muted(state.muted ||
                       state.attention_state != quark::AttentionState::Focused);
     }
     if (actions.cancel) {
+      transcript_gate.reset();
       cancel_conversation();
     }
     if (actions.recalibrate) {
@@ -289,25 +423,7 @@ int main(int argc, char** argv) {
       state.block_reason.clear();
     }
     if (actions.submit && state.assistant_allowed) {
-      state.conversation.push_back({true, actions.submitted_text});
-      const auto command = quark::assistant::parse_deterministic_command(
-          actions.submitted_text);
-      if (command == quark::assistant::DeterministicCommand::status) {
-        publish_answer("Driver monitor focused. Local assistant ready.", 1);
-      } else if (command == quark::assistant::DeterministicCommand::repeat) {
-        publish_answer(last_answer, 1);
-      } else if (command == quark::assistant::DeterministicCommand::mute) {
-        state.muted = true;
-        voice.set_muted(true);
-      } else if (command == quark::assistant::DeterministicCommand::clear) {
-        state.conversation.clear();
-      } else if (command ==
-                 quark::assistant::DeterministicCommand::recalibrate) {
-        resume_required = false;
-        monitor.request_recalibration();
-      } else if (command == quark::assistant::DeterministicCommand::none) {
-        (void)assistant.submit(actions.submitted_text);
-      }
+      route_request(actions.submitted_text);
     }
     ImGui::Render();
 
@@ -330,6 +446,7 @@ int main(int argc, char** argv) {
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
   voice.stop();
+  transcriber.stop();
   assistant.stop();
   monitor.stop();
   camera.stop();
