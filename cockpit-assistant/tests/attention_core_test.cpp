@@ -124,9 +124,9 @@ void test_calibration_contract() {
 
     for (int index = 0; index < 29; ++index) {
         calibration.add_sample(sample(20 + index, 0.28, 0.32,
-                                      (index % 2 == 0) ? 0.0 : 0.10, 0.20));
+                                      (index % 2 == 0) ? 0.0 : 0.20, 0.20));
     }
-    calibration.add_sample(sample(50, 0.28, 0.32, 0.10, 0.20));
+    calibration.add_sample(sample(50, 0.28, 0.32, 0.20, 0.20));
     check(!calibration.complete(), "unstable pose cannot complete calibration");
     check(calibration.sample_count() == 0,
           "unstable 30-sample pose window is reset");
@@ -202,25 +202,25 @@ void test_pose_thresholds_and_hysteresis() {
     AttentionEvaluator evaluator;
     long long now = make_focused(evaluator);
 
-    // Neutral horizontal pose is 0.10. An offset just under 0.18 is not outside.
-    feed_until(evaluator, now + 100, now + 2000, 100, 0.30, 0.30, 0.279, 0.20);
+    // Neutral horizontal pose is 0.10. An offset just under 0.35 is not outside.
+    feed_until(evaluator, now + 100, now + 2000, 100, 0.30, 0.30, 0.449, 0.20);
     now += 2000;
     check(evaluator.state() == AttentionState::Focused,
           "pose at entry boundary remains focused");
 
-    feed_until(evaluator, now + 100, now + 1800, 100, 0.30, 0.30, 0.30, 0.20);
+    feed_until(evaluator, now + 100, now + 1800, 100, 0.30, 0.30, 0.46, 0.20);
     now += 1800;
     check(evaluator.state() == AttentionState::NotFocused,
           "pose outside horizontal limit for 1.5 seconds enters NOT_FOCUSED");
 
-    // Offset 0.15 is below the entry boundary but not below the 0.14 recovery
+    // Offset 0.32 is below the entry boundary but not below the 0.30 recovery
     // boundary, so it is in the hysteresis deadband.
-    feed_until(evaluator, now + 100, now + 1500, 100, 0.30, 0.30, 0.25, 0.20);
+    feed_until(evaluator, now + 100, now + 1500, 100, 0.30, 0.30, 0.42, 0.20);
     now += 1500;
     check(evaluator.state() == AttentionState::NotFocused,
           "pose hysteresis deadband does not recover focus");
 
-    feed_until(evaluator, now + 100, now + 1300, 100, 0.30, 0.30, 0.20, 0.20);
+    feed_until(evaluator, now + 100, now + 1300, 100, 0.30, 0.30, 0.30, 0.20);
     check(evaluator.state() == AttentionState::Focused,
           "forward pose continuously for one second recovers focus");
 }

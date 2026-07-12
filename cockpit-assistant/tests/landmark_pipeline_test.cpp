@@ -63,7 +63,7 @@ void test_detector_postprocessing() {
     check(!landmark_presence_accepted(-0.01F),
           "face presence rejects a score below 0.50");
 
-    const RawFaceDetection low = detection(0.69F, RectF{40, 40, 50, 50});
+    const RawFaceDetection low = detection(0.64F, RectF{40, 40, 50, 50});
     const RawFaceDetection overlapping_low =
             detection(0.80F, RectF{1, 1, 11, 11});
     const RawFaceDetection highest =
@@ -73,7 +73,7 @@ void test_detector_postprocessing() {
     std::vector<FaceDetection> result = postprocess_face_detections(
             {low, overlapping_low, separate, highest});
     check(result.size() == 2,
-          "0.70 threshold and greedy IoU 0.30 NMS retain two faces");
+          "0.65 threshold and greedy IoU 0.30 NMS retain two faces");
     check_near(result[0].confidence, 0.95, 1e-6,
                "NMS sorts confidence before suppressing overlap");
     check_near(result[1].confidence, 0.75, 1e-6,
@@ -86,7 +86,7 @@ void test_detector_postprocessing() {
     check_near(selected.confidence, 0.95, 1e-6,
                "only the highest-confidence remaining face is selected");
     check(!select_highest_confidence_face({low}, &selected),
-          "a face below 0.70 is rejected");
+          "a face below 0.65 is rejected");
     check_near(intersection_over_union(RectF{0, 0, 10, 10},
                                        RectF{5, 0, 15, 10}),
                1.0 / 3.0, 1e-6, "IoU uses intersection over union area");

@@ -88,7 +88,7 @@ Build a dedicated attention module inside `quark-core`.
 #### Landmark Model Contract
 
 - Download `https://storage.googleapis.com/mediapipe-assets/face_landmark.tflite` to `models/face_landmark.tflite`. The required artifact is 1,242,398 bytes with SHA-256 `1055cb9d4a9ca8b8c688902a3a5194311138ba256bcc94e336d8373a5f30c814`; refuse to start attention inference if the checksum or tensor contract differs.
-- Run the existing detector, apply sigmoid to its raw classifier score, perform greedy NMS at IoU `0.30`, and select only the highest-confidence remaining face at or above `0.70`.
+- Run the existing detector, apply sigmoid to its raw classifier score, perform greedy NMS at IoU `0.30`, and select only the highest-confidence remaining face at or above `0.65`.
 - Form a square ROI at the selected box center with side length `1.5 * max(box_width, box_height)`. Compute `eye_angle = atan2(right_eye_y - left_eye_y, right_eye_x - left_eye_x)` from the detector keypoints. Sample the square with bilinear interpolation along axes rotated by `eye_angle`, using edge replication outside the frame, so the eyes are horizontal in the model input.
 - Convert the crop to RGB float32, resize it to 192x192, normalize each channel to `[0, 1]`, and supply one tensor shaped `[1, 192, 192, 3]`.
 - Require output `conv2d_21` to contain 1,404 float32 values ordered as 468 consecutive `(x, y, z)` triples in 192x192 crop coordinates. Require output `conv2d_31` to contain one face-presence logit; apply sigmoid and reject the result below `0.50`.
@@ -100,7 +100,7 @@ Build a dedicated attention module inside `quark-core`.
 - Compute left-eye EAR from landmarks `(33, 160, 158, 133, 153, 144)` and right-eye EAR from `(362, 385, 387, 263, 373, 380)` using `(vertical_1 + vertical_2) / (2 * horizontal)`.
 - Compute `horizontal_pose` as `(distance(nose, left_outer_eye) - distance(nose, right_outer_eye)) / (distance(nose, left_outer_eye) + distance(nose, right_outer_eye))`, using nose `1` and eye corners `33/263`.
 - Compute `vertical_pose` as `(nose_y - eye_midpoint_y) / (chin_y - eye_midpoint_y)`, using nose `1`, the midpoint of eye corners `33/263`, and chin `152`.
-- During calibration, require one face with confidence at least `0.70`, both EAR values at least `0.18`, and 30 consecutive samples whose horizontal- and vertical-pose standard deviations are each below `0.03`.
+- During calibration, require one face with confidence at least `0.65`, both EAR values at least `0.18`, and 30 consecutive samples whose horizontal- and vertical-pose standard deviations are each below `0.08`.
 - Do not reject calibration based on absolute pose. Store the median EAR and median pose scores as the neutral baseline, allowing an off-axis camera mount to calibrate correctly.
 - Reset the 30-sample calibration window whenever face confidence, eye openness, or pose stability fails. Report `MONITOR_UNAVAILABLE` until calibration succeeds.
 - Smooth EAR and both pose scores with a five-sample rolling median before evaluating transitions.
@@ -113,8 +113,8 @@ Build a dedicated attention module inside `quark-core`.
 | `NOT_FOCUSED` | The monitor works, but the driver is not currently focused | No valid face for two seconds, both eyes closed for 1.5 seconds, or calibrated pose offset outside its limits for 1.5 seconds |
 | `FOCUSED` | The monitor works and the driver is focused | A valid face is present, both eyes are open, and calibrated pose offset is within its limits continuously for one second |
 
-- Evaluate eye closure with `EAR < max(0.15, 0.65 * calibrated_EAR)` and looking away with absolute horizontal-pose offset over `0.18` or vertical-pose offset over `0.12`.
-- Apply exit hysteresis: eyes count as open above the entry EAR threshold plus `0.03`; pose counts as forward below `0.14` horizontal offset and `0.09` vertical offset.
+- Evaluate eye closure with `EAR < max(0.15, 0.65 * calibrated_EAR)` and looking away with absolute horizontal-pose offset over `0.35` or vertical-pose offset over `0.22`.
+- Apply exit hysteresis: eyes count as open above the entry EAR threshold plus `0.03`; pose counts as forward below `0.30` horizontal offset and `0.18` vertical offset.
 - Start condition timers from monotonic time and reset them whenever their condition stops being true; never infer duration by counting frames.
 - Emit an event only when the selected `AttentionState` changes.
 - Permit assistant requests only while `FOCUSED`. If conversation was interrupted by `NOT_FOCUSED`, require one continuous focused second and an explicit keyboard resume or wake phrase.

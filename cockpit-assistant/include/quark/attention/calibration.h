@@ -12,9 +12,9 @@ namespace attention {
 class AttentionCalibration {
 public:
     static constexpr std::size_t kRequiredSamples = 30;
-    static constexpr double kMinimumFaceConfidence = 0.70;
+    static constexpr double kMinimumFaceConfidence = 0.65;
     static constexpr double kMinimumEyeAspectRatio = 0.18;
-    static constexpr double kMaximumPoseStandardDeviation = 0.03;
+    static constexpr double kMaximumPoseStandardDeviation = 0.08;
 
     AttentionCalibration();
 

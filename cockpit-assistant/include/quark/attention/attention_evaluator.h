@@ -24,14 +24,14 @@ private:
 
 class AttentionEvaluator {
 public:
-    static constexpr double kMinimumFaceConfidence = 0.70;
+    static constexpr double kMinimumFaceConfidence = 0.65;
     static constexpr double kMinimumEarThreshold = 0.15;
     static constexpr double kEarBaselineFactor = 0.65;
     static constexpr double kOpenEyeHysteresis = 0.03;
-    static constexpr double kAwayHorizontalOffset = 0.18;
-    static constexpr double kAwayVerticalOffset = 0.12;
-    static constexpr double kForwardHorizontalOffset = 0.14;
-    static constexpr double kForwardVerticalOffset = 0.09;
+    static constexpr double kAwayHorizontalOffset = 0.35;
+    static constexpr double kAwayVerticalOffset = 0.22;
+    static constexpr double kForwardHorizontalOffset = 0.30;
+    static constexpr double kForwardVerticalOffset = 0.18;
 
     static constexpr std::chrono::milliseconds kStaleResultDuration{500};
     static constexpr std::chrono::milliseconds kNoFaceDuration{2000};
