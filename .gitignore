@@ -1,1 +1,8 @@
 build/
+cockpit-assistant/nto/**/o.le/
+cockpit-assistant/nto/**/o.le.g/
+*.o
+*.dep
+cockpit-assistant/build/
+cockpit-assistant/models/*.tflite
+cockpit-assistant/mlModels/tflite/*.tflite
