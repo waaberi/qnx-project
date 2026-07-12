@@ -1,0 +1,52 @@
+diff --git a/common/arg.cpp b/common/arg.cpp
+index 71118b3..0872988 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -45,6 +45,8 @@
+ #   endif
+ #elif defined(_AIX)
+ #include <sys/limits.h>
++#elif defined(__QNXNTO__)
++#include <limits.h>
+ #else
+ #include <sys/syslimits.h>
+ #endif
+diff --git a/common/common.cpp b/common/common.cpp
+index 8f13217..158b7e0 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1010,7 +1010,7 @@ std::string fs_get_cache_directory() {
+     if (getenv("LLAMA_CACHE")) {
+         cache_directory = std::getenv("LLAMA_CACHE");
+     } else {
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(_AIX) || \
++#if defined(__linux__) || defined(__FreeBSD__) || defined(_AIX) || defined(__QNXNTO__) || \
+         defined(__OpenBSD__) || defined(__NetBSD__)
+         if (std::getenv("XDG_CACHE_HOME")) {
+             cache_directory = std::getenv("XDG_CACHE_HOME");
+diff --git a/common/download.cpp b/common/download.cpp
+index 6b69a44..575dcb6 100644
+--- a/common/download.cpp
++++ b/common/download.cpp
+@@ -32,6 +32,8 @@
+ #   endif
+ #elif defined(_AIX)
+ #include <sys/limits.h>
++#elif defined(__QNXNTO__)
++#include <limits.h>
+ #else
+ #include <sys/syslimits.h>
+ #endif
+diff --git a/vendor/cpp-httplib/CMakeLists.txt b/vendor/cpp-httplib/CMakeLists.txt
+index 408e061..e88d2c4 100644
+--- a/vendor/cpp-httplib/CMakeLists.txt
++++ b/vendor/cpp-httplib/CMakeLists.txt
+@@ -20,6 +20,8 @@ target_link_libraries(${TARGET} PRIVATE Threads::Threads)
+ 
+ if (WIN32 AND NOT MSVC)
+     target_link_libraries(${TARGET} PUBLIC ws2_32)
++elseif (CMAKE_SYSTEM_NAME STREQUAL "QNX")
++    target_link_libraries(${TARGET} PUBLIC socket)
+ endif()
+ 
+ target_compile_features(${TARGET} PRIVATE cxx_std_17)

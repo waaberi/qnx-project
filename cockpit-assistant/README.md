@@ -1,112 +1,97 @@
-# AI Camera App
+# Quark
 
-AI Camera App (AICA) is a sample application that is meant to
-demonstrate how to access, process, and display video frame data retrieved
-from QSF (QNX Sensor Framework) via its camera APIs. It is also meant to
-demonstrate how to use TensorFlow Lite within a QNX app.
+Quark is a fully local QNX cockpit assistant for Raspberry Pi 4. It accepts
+typed questions or wake-word speech, answers through a local Qwen model, and
+speaks the normalized answer with Flite. Its camera independently monitors the
+driver. Losing attention immediately cancels conversation and selects a fixed
+warning; losing monitor integrity disables the assistant and warns fail-closed.
 
-## Recommended platform
+The LLM never decides whether the driver is safe and never generates warning
+text.
 
-Raspberry Pi 4 B with Quick Start Image.
+## Target and runtime
 
-## Supported cameras
+- QNX 8.0.2, AArch64 Raspberry Pi 4
+- QNX Camera plus SDL3 and Dear ImGui
+- TensorFlow Lite 2.16.1 face detector and MediaPipe 468-point landmarks
+- whisper.cpp v1.8.6 with quantized `tiny.en` Q5_1
+- llama.cpp b9968 with Qwen2.5-0.5B-Instruct Q4_K_M
+- Flite 2.2 plus predecoded fixed warning WAVs
 
-A camera is required for AICA to function. Any camera supported by the
-Sensor Framework that supports the frametype YUYV, BGR8888, or CBYCRY
-should work. The following models have been tested with this application:
+The processes are independent:
 
-* Raspberry Pi Camera Module 3
+- `quark-supervisor`: safety authority, heartbeats, audio/LLM health, restart
+- `quark-audio`: sole playback owner and fixed-warning service
+- `quark-core`: camera, attention, UI, VAD, STT, request routing, LLM client
+- `llama-server`: localhost-only generated-text service
 
-* Chameleon3 USB Camera (CM3-U3-13Y3C-CS)
+Safety evaluation runs at QNX `SCHED_RR` priority 30, supervisor IPC at 29,
+warning audio at 28, attention inference at 24, and all conversational work at
+15 or below. The latest frame/utterance replaces stale queued work.
 
-* Leopard Imaging LI-USB30-OV10635
+## Build
 
-## Building AICA
+The expected host roots are configurable but default to the paths used on the
+development machine:
 
-Instructions have been tested on Ubuntu 20.04 and 22.04.
-
-QNX SDP 8.0 Required. (SDP and required packages can be installed with QNX Software Center.)
-
-Required packages:
-
-* com.qnx.qnx800.target.sf.camapi
-* com.qnx.qnx800.target.sf.base
-* com.qnx.qnx800.target.mm.aoi
-* com.qnx.qnx800.target.mm.mmf.core
-* com.qnx.qnx800.target.screen.img_codecs
-
-1. Create workspace directory `mkdir ~/qnx_workspace && cd ~/qnx_workspace`
-2. Clone this repo into the workspace directory `git clone git@gitlab.com:qnx/projects/ai-camera-app.git`
-
-### Build TensorFlow Lite for QNX
-
-Follow instructions here under [Build TensorFlow Lite](https://github.com/qnx-ports/build-files/tree/main/ports/tensorflow#build-tensorflow-lite).
-
-### Build OpenCV for QNX
-
-Follow instructions here under [Compile the port for QNX](https://github.com/qnx-ports/build-files/blob/main/ports/opencv/README.md#compile-the-port-for-qnx).
-
-### Build ai-camera-app
-
-1. `cd ~/qnx_workspace/ai-camera-app`
-2. `source ~/qnx800/qnxsdp-env.sh`
-3. `make`
-
-## Running AICA
-
-### Preparing the target
-
-1. Ensure the target has a camera connected
-2. Enable root ssh by adding `PermitRootLogin yes` to /system/etc/ssh/sshd_config on the target
-   1. This can be achieved using the target file explorer in Momentics
-3. Modify /system/etc/post_startup.sh so that the sensor starts with the correct configuration for the camera in use
-   1. Reboot target to apply changes
-   2. Refer to the [Next steps→Camera section of the Quick Start Image documentation](https://gitlab.com/qnx/quick-start-images/raspberry-pi-qnx-8.0-quick-start-image/-/wikis/Next-steps#camera) for more details
-4. Set an environment variable for the target's ip address `export QNX_TARGET_IP=<target-ip>`
-4. Copy OpenCV libraries to the target
-   1. `cd ~/qnx_workspace`
-   2. `scp build-files/ports/opencv/nto-aarch64-le/build/lib/libopencv_* root@$QNX_TARGET_IP:/data/home/root/lib`
-5. Copy TensorFlow Lite libaries to the target
-   1. Create file ~/qnx_workspace/copy_libraries.sh with the following contents:
+```sh
+./tools/build_qnx.sh
 ```
-#!/bin/bash
 
-libs=(
-build-files/ports/tensorflow/nto-aarch64-le/build/libtensorflow-lite.so
-build-files/ports/tensorflow/nto-aarch64-le/build/kernels/libtensorflow-lite-test-external-main.so
-build-files/ports/tensorflow/nto-aarch64-le/build/kernels/libtensorflow-lite-test-base.so
-build-files/ports/tensorflow/nto-aarch64-le/build/lib/libgmock.so.1.12.1
-build-files/ports/tensorflow/nto-aarch64-le/build/lib/libgtest.so.1.12.1
-build-files/ports/tensorflow/nto-aarch64-le/build/lib/libgtest_main.so.1.12.1
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/nsync-build/libnsync_cpp.so.1
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/re2-build/libre2.so.11
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/abseil-cpp-build/absl/*/libabsl_*.so*
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/farmhash-build/libfarmhash.so
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/fft2d-build/libfft2d_fftsg2d.so
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/fft2d-build/libfft2d_fftsg.so
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/gemmlowp-build/libeight_bit_int_gemm.so
-build-files/ports/tensorflow/nto-aarch64-le/build/pthreadpool/libpthreadpool.so
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/google_benchmark-build/src/libbenchmark.so.1
-build-files/ports/tensorflow/nto-aarch64-le/build/_deps/xnnpack-build/libXNNPACK.so
-)
-scp ${libs[@]} root@$QNX_TARGET_IP:/data/home/root/lib
+This one command verifies/fetches model artifacts, builds Flite if necessary,
+runs strict host tests, and cross-builds the three Quark binaries. It expects:
+
+- QNX SDP at `/var/home/waaberi/qnx800`
+- QNX-ports TensorFlow Lite build under `/var/home/waaberi/qnx_workspace`
+- the installed whisper SDK at `.../whisper-qnx/install-qnx`
+- the staged llama runtime at `.../llama-runtime-b9968`
+
+The exact dependency pins and QNX build notes are under `third_party/`.
+Generated build output and the Whisper/Qwen model binaries are intentionally
+not committed.
+
+## Deploy and run
+
+With `qnxpi` reachable and `sshpass` installed, the current target can be
+updated and started with one command:
+
+```sh
+QNX_PASSWORD=qnxuser ./tools/deploy_qnx.sh
 ```
-  2. `cd ~/qnx_workspace`
-  3. `chmod +x copy_libraries.sh`
-  4. `./copy_libraries.sh`
-  5. Enter target root password to complete copying of TensorFlow Lite libraries
-6. Copy binary and assets to the target
-   1. `cd ~/qnx_workspace/ai-camera-app`
-   2. `scp nto/aarch64/o.le/ai-camera-app root@$QNX_TARGET_IP:/data/home/root`
-   3. `scp -r mlModels root@$QNX_TARGET_IP:/data/home/root`
-   4. `scp -r styleImages root@$QNX_TARGET_IP:/data/home/root`
 
-### Running the app
+Without `QNX_PASSWORD`, SSH asks interactively. Override `QNX_HOSTNAME`,
+`QNX_USER`, or `QNX_DEPLOY_ROOT` when needed. Deployment stages the exact
+runtime closure, verifies a SHA-256 manifest on target, stops the prior Quark
+supervisor, promotes the new bundle, and starts `run-quark` with QNX `on -d`.
 
-SSH to the target (`ssh root@$QNX_TARGET_IP`) and execute `./ai-camera-app` from the command line while inside the
-directory containing mlModels and styleImages (in this case /data/home/root).
+Target logs are written to `/data/home/qnxuser/quark/quark.log`. Health can be
+checked with:
 
-The default mode is face detection. Any faces in the camera frame should be highlighted with a bounding box. Use a mouse
-or touchscreen to select one of the styles on the left side of the screen to take a stylized snapshot of the current
-camera frame. Click or touch on the stylized camera image to return to face detection mode.
+```sh
+ssh qnxuser@qnxpi 'curl -sS http://127.0.0.1:8080/health; pidin ar | grep -E "quark-|llama-server"'
+```
 
+## Controls
+
+- Say `hey quark` followed by a request, or type in the Question field.
+- Saying only `hey quark` opens a five-second follow-up window.
+- `status`, `repeat`, `mute`, `resume`, `clear`, and `recalibrate` are local
+  deterministic commands.
+- The UI provides Ask, Mute, Cancel, Recalibrate, and Resume buttons.
+- After a distraction interruption, attention must recover continuously and
+  the driver must explicitly Resume or use the wake phrase.
+
+## Verified behavior and limitations
+
+On the QNX Pi, the live camera supplies 640x480 RGBA frames, the attention
+pipeline stays fresh under supervisor control, and the fixed-warning path
+submits its first PCM frames well inside the 200 ms requirement. Killing or
+freezing `llama-server` restarts only the LLM; all replacement threads run at
+priority 15. The linked Whisper worker transcribed the canonical JFK sample
+exactly, and the local Qwen server answers while attention inference is live.
+
+The current target has no detected capture device (`arecord -l` is empty), so
+the final human `hey quark` microphone demonstration requires attaching the
+USB headset. Calibration and focus-state tuning also require a driver sitting
+in the deployed camera position. Both missing-hardware cases remain visible
+and fail closed rather than silently enabling the assistant.

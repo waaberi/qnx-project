@@ -65,7 +65,8 @@ SDL_LIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSD
 CAMERA_LIBS := -lcamapi
 TFLITE_INCLUDES := -isystem $(TFLITE_SOURCE) \
 	-isystem $(TFLITE_BUILD)/flatbuffers/include
-TFLITE_RPATH_LINK := $(shell find $(TFLITE_BUILD) -type f -name '*.so*' \
+TFLITE_RPATH_LINK := $(shell find $(TFLITE_BUILD) -type f \
+	\( -name '*.so' -o -name '*.so.*' \) \
 	-printf '%h\n' 2>/dev/null | sort -u | paste -sd: -)
 TFLITE_LIBS := -L$(TFLITE_BUILD) \
 	-Wl,-rpath-link,$(TFLITE_RPATH_LINK) -ltensorflow-lite
