@@ -109,7 +109,8 @@ $(QNX_AUDIOCTL): $(QNX_AUDIOCTL_SOURCES) | $(QNX_BUILD_DIR)
 
 $(QNX_SUPERVISOR): $(QNX_SUPERVISOR_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
-	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(QNX_SUPERVISOR_SOURCES) -o $@
+	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(QNX_SUPERVISOR_SOURCES) -o $@ \
+		-lsocket
 
 models:
 	./tools/fetch_models.sh

@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sched.h>
 #include <unistd.h>
 #include <utility>
 #include <sys/wait.h>
@@ -37,13 +38,30 @@ bool read_exact(int descriptor, void* destination, std::size_t size,
   return true;
 }
 
-std::vector<std::string> child_environment(BootId boot_id) {
+std::string environment_name(const std::string& entry) {
+  const std::size_t separator = entry.find('=');
+  return separator == std::string::npos ? std::string()
+                                        : entry.substr(0, separator);
+}
+
+std::vector<std::string> child_environment(
+    BootId boot_id, const std::vector<std::string>& overrides) {
   std::vector<std::string> values;
   for (char** item = environ; item != nullptr && *item != nullptr; ++item) {
     if (std::strncmp(*item, kBootEnvironmentPrefix,
-                     std::strlen(kBootEnvironmentPrefix)) != 0) {
-      values.emplace_back(*item);
+                     std::strlen(kBootEnvironmentPrefix)) == 0) {
+      continue;
     }
+    const std::string inherited(*item);
+    const std::string inherited_name = environment_name(inherited);
+    bool replaced = false;
+    for (const std::string& entry : overrides) {
+      if (!inherited_name.empty() && environment_name(entry) == inherited_name) {
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) values.push_back(inherited);
   }
   if (boot_id != 0) {
     char entry[64]{};
@@ -51,6 +69,7 @@ std::vector<std::string> child_environment(BootId boot_id) {
                   static_cast<unsigned long long>(boot_id));
     values.emplace_back(entry);
   }
+  values.insert(values.end(), overrides.begin(), overrides.end());
   return values;
 }
 
@@ -115,22 +134,58 @@ ChildProcess& ChildProcess::operator=(ChildProcess&& other) noexcept {
 }
 
 bool ChildProcess::launch(const std::vector<std::string>& arguments,
-                          BootId core_boot_id) noexcept {
+                          BootId core_boot_id, int scheduling_priority,
+                          const std::vector<std::string>& environment) noexcept {
   if (running() || arguments.empty() || arguments.front().empty()) {
     last_error_ = EINVAL;
     return false;
+  }
+  if (scheduling_priority < 0) {
+    last_error_ = EINVAL;
+    return false;
+  }
+  for (const std::string& entry : environment) {
+    const std::size_t separator = entry.find('=');
+    if (separator == std::string::npos || separator == 0) {
+      last_error_ = EINVAL;
+      return false;
+    }
   }
   try {
     std::vector<std::string> argument_storage = arguments;
     std::vector<char*> argument_pointers = mutable_pointers(argument_storage);
     std::vector<std::string> environment_storage =
-        child_environment(core_boot_id);
+        child_environment(core_boot_id, environment);
     std::vector<char*> environment_pointers =
         mutable_pointers(environment_storage);
     pid_t child = -1;
+    posix_spawnattr_t attributes;
+    const int initialized = posix_spawnattr_init(&attributes);
+    if (initialized != 0) {
+      last_error_ = initialized;
+      return false;
+    }
+    if (scheduling_priority > 0) {
+      sched_param parameters{};
+      parameters.sched_priority = scheduling_priority;
+      int result = posix_spawnattr_setschedpolicy(&attributes, SCHED_RR);
+      if (result == 0) {
+        result = posix_spawnattr_setschedparam(&attributes, &parameters);
+      }
+      if (result == 0) {
+        result = posix_spawnattr_setflags(
+            &attributes, POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_SETSCHEDPARAM);
+      }
+      if (result != 0) {
+        (void)posix_spawnattr_destroy(&attributes);
+        last_error_ = result;
+        return false;
+      }
+    }
     const int result = ::posix_spawnp(
-        &child, argument_pointers.front(), nullptr, nullptr,
+        &child, argument_pointers.front(), nullptr, &attributes,
         argument_pointers.data(), environment_pointers.data());
+    (void)posix_spawnattr_destroy(&attributes);
     if (result != 0) {
       last_error_ = result;
       return false;

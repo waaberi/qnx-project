@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fcntl.h>
 #include <limits>
 #include <mutex>
 #include <string>
@@ -20,7 +21,13 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/socket.h>
+#include <sys/select.h>
 #include <time.h>
+#include <unistd.h>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
 
 #if defined(__QNXNTO__)
 #include <sys/neutrino.h>
@@ -34,6 +41,10 @@ constexpr quark::MonotonicNs kTerminateGraceNs = 100000000ULL;
 constexpr auto kAudioRetryInterval = std::chrono::milliseconds(50);
 constexpr auto kAudioRecoveryWindow = std::chrono::seconds(2);
 constexpr auto kAudioPingInterval = std::chrono::milliseconds(250);
+constexpr auto kLlmHealthInterval = std::chrono::seconds(1);
+constexpr auto kLlmStartupGrace = std::chrono::seconds(20);
+constexpr int kLlmFailedHealthChecks = 3;
+constexpr int kLlmPriority = 15;
 
 volatile sig_atomic_t stop_requested = 0;
 
@@ -67,13 +78,18 @@ struct Options {
   std::string core_path{"./quark-core"};
   std::string audio_assets{"assets/warnings"};
   std::string audio_device{"default"};
+  std::string llm_path{"./llama-server"};
+  std::string llm_model{"models/qwen2.5-0.5b-instruct-q4_k_m.gguf"};
+  std::string llm_library_path;
 };
 
 bool parse_options(int argc, char** argv, Options& options) {
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "--help") == 0) {
       std::printf("usage: %s [--audio path] [--core path] "
-                  "[--audio-assets directory] [--audio-device name]\n",
+                  "[--audio-assets directory] [--audio-device name] "
+                  "[--llm path] [--llm-model path] "
+                  "[--llm-library-path directory]\n",
                   argv[0]);
       return false;
     }
@@ -90,6 +106,12 @@ bool parse_options(int argc, char** argv, Options& options) {
       options.audio_assets = value;
     } else if (std::strcmp(argv[i - 1], "--audio-device") == 0) {
       options.audio_device = value;
+    } else if (std::strcmp(argv[i - 1], "--llm") == 0) {
+      options.llm_path = value;
+    } else if (std::strcmp(argv[i - 1], "--llm-model") == 0) {
+      options.llm_model = value;
+    } else if (std::strcmp(argv[i - 1], "--llm-library-path") == 0) {
+      options.llm_library_path = value;
     } else {
       std::fprintf(stderr, "quark-supervisor: unknown option %s\n", argv[i - 1]);
       return false;
@@ -97,6 +119,175 @@ bool parse_options(int argc, char** argv, Options& options) {
   }
   return true;
 }
+
+bool set_socket_timeout(int descriptor) noexcept {
+  timeval timeout{};
+  timeout.tv_usec = 250000;
+  return ::setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                      sizeof(timeout)) == 0 &&
+         ::setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout,
+                      sizeof(timeout)) == 0;
+}
+
+bool wait_for_connection(int descriptor) noexcept {
+  fd_set writable;
+  FD_ZERO(&writable);
+  FD_SET(descriptor, &writable);
+  timeval timeout{};
+  timeout.tv_usec = 250000;
+  const int selected =
+      ::select(descriptor + 1, nullptr, &writable, nullptr, &timeout);
+  if (selected != 1) return false;
+  int socket_error = 0;
+  socklen_t length = sizeof(socket_error);
+  return ::getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &socket_error,
+                      &length) == 0 &&
+         socket_error == 0;
+}
+
+bool llm_health_ok() noexcept {
+  const int descriptor = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (descriptor == -1) return false;
+  const int original_flags = ::fcntl(descriptor, F_GETFL, 0);
+  if (original_flags == -1 ||
+      ::fcntl(descriptor, F_SETFL, original_flags | O_NONBLOCK) == -1) {
+    (void)::close(descriptor);
+    return false;
+  }
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(8080);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  bool connected = ::connect(descriptor,
+                             reinterpret_cast<const sockaddr*>(&address),
+                             sizeof(address)) == 0;
+  if (!connected && errno == EINPROGRESS) {
+    connected = wait_for_connection(descriptor);
+  }
+  if (!connected ||
+      ::fcntl(descriptor, F_SETFL, original_flags) == -1 ||
+      !set_socket_timeout(descriptor)) {
+    (void)::close(descriptor);
+    return false;
+  }
+  static constexpr char request[] =
+      "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+  std::size_t sent = 0;
+  while (sent < sizeof(request) - 1U) {
+    const ssize_t count =
+        ::send(descriptor, request + sent, sizeof(request) - 1U - sent, 0);
+    if (count <= 0) {
+      (void)::close(descriptor);
+      return false;
+    }
+    sent += static_cast<std::size_t>(count);
+  }
+  char response[1024]{};
+  const ssize_t received =
+      ::recv(descriptor, response, sizeof(response) - 1U, 0);
+  (void)::close(descriptor);
+  if (received <= 0) return false;
+  const std::string value(response, static_cast<std::size_t>(received));
+  return value.find(" 200 ") != std::string::npos &&
+         (value.find("\"status\":\"ok\"") != std::string::npos ||
+          value.find("\"status\": \"ok\"") != std::string::npos);
+}
+
+class LlmWatchdog {
+ public:
+  ~LlmWatchdog() { stop(); }
+
+  bool start() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    running_ = true;
+    worker_ = std::thread(&LlmWatchdog::run, this);
+    initialized_condition_.wait(lock, [&] { return initialized_; });
+    return priority_established_;
+  }
+
+  void stop() noexcept {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      running_ = false;
+      condition_.notify_all();
+    }
+    if (worker_.joinable()) worker_.join();
+  }
+
+  void launched() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    monitoring_ = true;
+    restart_requested_ = false;
+    failed_checks_ = 0;
+    next_check_ = Clock::now() + kLlmStartupGrace;
+    condition_.notify_all();
+  }
+
+  void exited() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    monitoring_ = false;
+    failed_checks_ = 0;
+    condition_.notify_all();
+  }
+
+  bool consume_restart_request() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const bool requested = restart_requested_;
+    restart_requested_ = false;
+    return requested;
+  }
+
+ private:
+  using Clock = std::chrono::steady_clock;
+
+  void run() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      priority_established_ = set_realtime_priority(pthread_self(), kLlmPriority);
+      initialized_ = true;
+      initialized_condition_.notify_all();
+    }
+    if (!priority_established_) return;
+
+    for (;;) {
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        condition_.wait(lock, [&] { return !running_ || monitoring_; });
+        if (!running_) break;
+        if (Clock::now() < next_check_) {
+          condition_.wait_until(lock, next_check_, [&] {
+            return !running_ || !monitoring_;
+          });
+          if (!running_) break;
+          if (!monitoring_) continue;
+        }
+      }
+
+      const bool healthy = llm_health_ok();
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!monitoring_) continue;
+      failed_checks_ = healthy ? 0 : failed_checks_ + 1;
+      if (failed_checks_ >= kLlmFailedHealthChecks) {
+        restart_requested_ = true;
+        monitoring_ = false;
+      } else {
+        next_check_ = Clock::now() + kLlmHealthInterval;
+      }
+    }
+  }
+
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  std::condition_variable initialized_condition_;
+  std::thread worker_;
+  bool running_{false};
+  bool initialized_{false};
+  bool priority_established_{false};
+  bool monitoring_{false};
+  bool restart_requested_{false};
+  int failed_checks_{0};
+  Clock::time_point next_check_{};
+};
 
 struct DeferredReply {
   std::int64_t receive_id{-1};
@@ -427,6 +618,13 @@ int main(int argc, char** argv) {
                  "SCHED_RR priority 29\n");
     return EXIT_FAILURE;
   }
+  LlmWatchdog llm_watchdog;
+  if (!llm_watchdog.start()) {
+    std::fprintf(stderr,
+                 "quark-supervisor: LLM watchdog cannot establish "
+                 "SCHED_RR priority 15\n");
+    return EXIT_FAILURE;
+  }
 
   struct sigaction action {};
   action.sa_handler = request_stop;
@@ -436,14 +634,44 @@ int main(int argc, char** argv) {
 
   quark::supervisor::ChildProcess audio_process;
   quark::supervisor::ChildProcess core_process;
+  quark::supervisor::ChildProcess llm_process;
   RestartState audio_restart;
   RestartState core_restart;
+  RestartState llm_restart;
   quark::supervisor::SafetyAuthority authority(monotonic_ns());
 
   const std::vector<std::string> audio_arguments{
       options.audio_path, "--assets", options.audio_assets, "--device",
       options.audio_device};
   const std::vector<std::string> core_arguments{options.core_path};
+  const std::vector<std::string> llm_arguments{
+      options.llm_path,
+      "--model",
+      options.llm_model,
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8080",
+      "--ctx-size",
+      "512",
+      "--parallel",
+      "1",
+      "--batch-size",
+      "128",
+      "--ubatch-size",
+      "128",
+      "--threads",
+      "4",
+      "--threads-batch",
+      "4",
+      "--fit",
+      "off",
+      "--no-ui",
+  };
+  std::vector<std::string> llm_environment;
+  if (!options.llm_library_path.empty()) {
+    llm_environment.push_back("LD_LIBRARY_PATH=" + options.llm_library_path);
+  }
 
   auto launch_audio = [&]() {
     if (!audio_process.launch(audio_arguments)) {
@@ -481,11 +709,29 @@ int main(int argc, char** argv) {
                  static_cast<unsigned long long>(boot_id));
     return true;
   };
+  auto launch_llm = [&]() {
+    if (!llm_process.launch(llm_arguments, 0, kLlmPriority,
+                            llm_environment)) {
+      std::fprintf(stderr, "quark-supervisor: LLM launch failed (%d)\n",
+                   llm_process.last_error());
+      llm_watchdog.exited();
+      return false;
+    }
+    std::fprintf(stderr, "quark-supervisor: launched LLM pid=%ld priority=%d\n",
+                 static_cast<long>(llm_process.pid()), kLlmPriority);
+    llm_watchdog.launched();
+    return true;
+  };
 
   // The safety audio owner always starts before the UI/attention process.
   if (!launch_audio()) {
     audio_restart.requested = true;
     audio_restart.next_launch_ns =
+        saturating_add(monotonic_ns(), kTerminateGraceNs);
+  }
+  if (!launch_llm()) {
+    llm_restart.requested = true;
+    llm_restart.next_launch_ns =
         saturating_add(monotonic_ns(), kTerminateGraceNs);
   }
   if (!launch_core()) {
@@ -513,12 +759,23 @@ int main(int argc, char** argv) {
       }
       request_restart(core_process, core_restart, now_ns);
     }
+    const bool llm_exited = llm_process.poll_exit();
+    if (llm_exited) {
+      std::fprintf(stderr, "quark-supervisor: LLM exited\n");
+      llm_watchdog.exited();
+      request_restart(llm_process, llm_restart, now_ns);
+    }
     if (audio_link.consume_restart_request()) {
       request_restart(audio_process, audio_restart, now_ns);
+    }
+    if (llm_watchdog.consume_restart_request()) {
+      std::fprintf(stderr, "quark-supervisor: LLM health check failed\n");
+      request_restart(llm_process, llm_restart, now_ns);
     }
 
     progress_termination(audio_process, audio_restart, now_ns);
     progress_termination(core_process, core_restart, now_ns);
+    progress_termination(llm_process, llm_restart, now_ns);
     if (audio_restart.requested && !audio_process.running() &&
         now_ns >= audio_restart.next_launch_ns) {
       if (launch_audio()) {
@@ -533,6 +790,14 @@ int main(int argc, char** argv) {
         core_restart = RestartState{};
       } else {
         core_restart.next_launch_ns = saturating_add(now_ns, kTerminateGraceNs);
+      }
+    }
+    if (llm_restart.requested && !llm_process.running() &&
+        now_ns >= llm_restart.next_launch_ns) {
+      if (launch_llm()) {
+        llm_restart = RestartState{};
+      } else {
+        llm_restart.next_launch_ns = saturating_add(now_ns, kTerminateGraceNs);
       }
     }
 
@@ -629,11 +894,15 @@ int main(int argc, char** argv) {
   }
 
   audio_link.stop();
+  llm_watchdog.stop();
   if (core_process.running()) {
     (void)core_process.signal(SIGTERM);
   }
   if (audio_process.running()) {
     (void)audio_process.signal(SIGTERM);
+  }
+  if (llm_process.running()) {
+    (void)llm_process.signal(SIGTERM);
   }
   return EXIT_SUCCESS;
 }

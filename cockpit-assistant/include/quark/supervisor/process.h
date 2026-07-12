@@ -27,7 +27,8 @@ class ChildProcess {
   ChildProcess& operator=(ChildProcess&& other) noexcept;
 
   bool launch(const std::vector<std::string>& arguments,
-              BootId core_boot_id = 0) noexcept;
+              BootId core_boot_id = 0, int scheduling_priority = 0,
+              const std::vector<std::string>& environment = {}) noexcept;
   bool poll_exit(int* wait_status = nullptr) noexcept;
   bool signal(int signal_number) noexcept;
   void forget() noexcept;
