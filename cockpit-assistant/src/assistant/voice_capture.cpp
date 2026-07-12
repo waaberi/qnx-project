@@ -37,7 +37,7 @@ struct VoiceCapture::Impl {
   std::atomic<bool> running{false};
   std::atomic<bool> muted{false};
   std::atomic<bool> tts_playing{false};
-  MicrophoneState state{MicrophoneState::Idle};
+  MicrophoneState state{MicrophoneState::Unavailable};
   bool healthy{false};
   std::string error;
   VadSegmenter segmenter;
@@ -61,7 +61,7 @@ struct VoiceCapture::Impl {
         std::lock_guard<std::mutex> lock(mutex);
         healthy = false;
         error = snd_strerror(static_cast<int>(read));
-        state = MicrophoneState::Idle;
+        state = MicrophoneState::Unavailable;
         break;
       }
       if (static_cast<std::size_t>(read) != samples.size()) continue;
@@ -117,6 +117,8 @@ bool VoiceCapture::start(const std::string& device_name) {
       impl_->handle = nullptr;
     }
     std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->healthy = false;
+    impl_->state = MicrophoneState::Unavailable;
     impl_->error = snd_strerror(result);
     return false;
   }
@@ -143,6 +145,8 @@ bool VoiceCapture::start(const std::string& device_name) {
 #else
   (void)device_name;
   std::lock_guard<std::mutex> lock(impl_->mutex);
+  impl_->healthy = false;
+  impl_->state = MicrophoneState::Unavailable;
   impl_->error = "QNX audio capture is unavailable on this host";
   return false;
 #endif
@@ -162,7 +166,7 @@ void VoiceCapture::stop() noexcept {
 #endif
   std::lock_guard<std::mutex> lock(impl_->mutex);
   impl_->healthy = false;
-  impl_->state = MicrophoneState::Idle;
+  impl_->state = MicrophoneState::Unavailable;
 }
 
 void VoiceCapture::set_muted(bool muted) noexcept { impl_->muted.store(muted); }

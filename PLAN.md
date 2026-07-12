@@ -137,6 +137,7 @@ Build a dedicated attention module inside `quark-core`.
 
 Build an audio-capture and speech-recognition module.
 
+- Treat microphone capture and speech transcription as optional input capabilities. If either is unavailable, disable only voice input, report the degraded component clearly, and keep typed questions available whenever the attention safety gate permits them.
 - Capture 16 kHz mono audio continuously with QNX `libasound` into a bounded ring buffer.
 - Run VAD on 20 ms frames. In `IDLE`, retain a rolling 300 ms preroll and begin an utterance after at least three voiced frames within 100 ms.
 - In `RECORDING`, finish the utterance after 600 ms of continuous non-speech. Discard utterances with less than 200 ms of voiced audio. At ten seconds, finalize the utterance and ignore further voiced frames until 600 ms of silence prevents one long utterance from becoming several requests.
@@ -144,7 +145,7 @@ Build an audio-capture and speech-recognition module.
 - Normalize the transcript and accept it only when it begins with `hey quark`, unless the assistant is already in its five-second `FOLLOW_UP` window.
 - A wake-only transcript opens a five-second `FOLLOW_UP` window beginning when transcription completes. The first complete utterance in that window is accepted without another wake phrase; timeout, mute, safety preemption, or TTS playback closes the window.
 - Capture and VAD continue during transcription, but retain at most one completed pending utterance. If another finishes before Whisper is free, replace the pending utterance with the newer one. Discard all captured speech while Quark TTS is playing to prevent self-triggering.
-- Publish microphone states: `IDLE`, `LISTENING`, `TRANSCRIBING`, and `FOLLOW_UP`.
+- Publish microphone states: `UNAVAILABLE`, `IDLE`, `LISTENING`, `TRANSCRIBING`, and `FOLLOW_UP`.
 - Do not implement push-to-talk as the primary interaction.
 
 ### D. Basic Local Assistant

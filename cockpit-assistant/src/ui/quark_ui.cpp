@@ -19,8 +19,10 @@ const char* microphone_label(MicrophoneState state) noexcept {
       return "TRANSCRIBING";
     case MicrophoneState::FollowUp:
       return "FOLLOW_UP";
+    case MicrophoneState::Unavailable:
+      return "UNAVAILABLE";
   }
-  return "IDLE";
+  return "UNAVAILABLE";
 }
 
 ImVec2 fit_image(int width, int height, const ImVec2& available) noexcept {

@@ -11,6 +11,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
+#include "quark/assistant/capability_policy.h"
 #include "quark/assistant/command_router.h"
 #include "quark/assistant/local_assistant.h"
 #include "quark/assistant/transcript_gate.h"
@@ -124,7 +125,7 @@ int main(int argc, char** argv) {
   }
   const bool voice_started = voice.start();
   const bool transcriber_started =
-      transcriber.start("models/ggml-tiny.en-q5_1.bin");
+      voice_started && transcriber.start("models/ggml-tiny.en-q5_1.bin");
   const bool assistant_worker_started = assistant.start();
   quark::ui::FrameState state;
   state.attention_state = quark::AttentionState::MonitorUnavailable;
@@ -144,7 +145,7 @@ int main(int argc, char** argv) {
     state.unavailable_components.insert(state.unavailable_components.begin(),
                                         "microphone: " + voice.error());
   }
-  if (!transcriber_started) {
+  if (voice_started && !transcriber_started) {
     state.unavailable_components.push_back("speech transcription: " +
                                            transcriber.error());
   }
@@ -348,9 +349,11 @@ int main(int argc, char** argv) {
         cancel_conversation();
       }
     }
-    state.assistant_allowed =
-        state.attention_state == quark::AttentionState::Focused &&
-        !resume_required;
+    const quark::assistant::AssistantAvailability availability =
+        quark::assistant::evaluate_availability(
+            state.attention_state, resume_required, voice.healthy(),
+            transcriber_started && transcriber.healthy());
+    state.assistant_allowed = availability.typed_input_allowed;
     if (state.attention_state == quark::AttentionState::NotFocused) {
       state.block_reason = "Driver attention is not focused";
     } else if (state.attention_state ==
@@ -395,7 +398,9 @@ int main(int argc, char** argv) {
         stt_error = transcription->error;
       }
     }
-    if (transcriber.busy()) {
+    if (!voice.healthy()) {
+      state.microphone_state = quark::MicrophoneState::Unavailable;
+    } else if (transcriber.busy()) {
       state.microphone_state = quark::MicrophoneState::Transcribing;
     } else if (transcript_gate.state() ==
                quark::assistant::WakeGateState::follow_up) {
@@ -410,15 +415,24 @@ int main(int argc, char** argv) {
       state.assistant_status = "Thinking";
     } else if (!llm_error.empty()) {
       state.assistant_status = "LLM unavailable: " + llm_error;
-    } else if (!stt_error.empty()) {
-      state.assistant_status = "STT unavailable: " + stt_error;
+    } else if (!assistant_worker_started) {
+      state.assistant_status = "LLM unavailable";
+    } else if (!state.assistant_allowed) {
+      state.assistant_status = "Disabled (fail-closed)";
+    } else if (!availability.voice_input_allowed && !audio_error.empty()) {
+      state.assistant_status = "Ready (typed text only)";
+    } else if (!availability.voice_input_allowed) {
+      if (!voice.healthy()) {
+        state.assistant_status = "Ready (typed input only; no microphone)";
+      } else if (!stt_error.empty()) {
+        state.assistant_status = "Ready (typed input only; STT unavailable)";
+      } else {
+        state.assistant_status = "Ready (typed input only; speech loading)";
+      }
     } else if (!audio_error.empty()) {
-      state.assistant_status = "TTS unavailable: " + audio_error;
-    } else if (!transcriber.healthy()) {
-      state.assistant_status = "Loading speech model";
+      state.assistant_status = "Ready (text responses only)";
     } else {
-      state.assistant_status =
-          state.assistant_allowed ? "Ready" : "Disabled (fail-closed)";
+      state.assistant_status = "Ready";
     }
     if (const auto response = assistant.take_response()) {
       if (response->complete) {

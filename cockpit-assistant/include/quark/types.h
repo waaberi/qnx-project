@@ -20,6 +20,7 @@ enum class MicrophoneState : std::uint8_t {
   Listening = 1,
   Transcribing = 2,
   FollowUp = 3,
+  Unavailable = 4,
 };
 
 struct AttentionSnapshot {

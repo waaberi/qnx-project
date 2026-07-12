@@ -1,3 +1,4 @@
+#include "quark/assistant/capability_policy.h"
 #include "quark/assistant/command_router.h"
 #include "quark/assistant/generation_tracker.h"
 #include "quark/assistant/response_normalizer.h"
@@ -99,6 +100,29 @@ void test_commands() {
           qa::DeterministicCommand::none);
     CHECK(qa::parse_deterministic_command("mute the radio") ==
           qa::DeterministicCommand::none);
+}
+
+void test_input_capability_separation() {
+    const qa::AssistantAvailability no_microphone = qa::evaluate_availability(
+        quark::AttentionState::Focused, false, false, false);
+    CHECK(no_microphone.typed_input_allowed);
+    CHECK(!no_microphone.voice_input_allowed);
+
+    const qa::AssistantAvailability voice_ready = qa::evaluate_availability(
+        quark::AttentionState::Focused, false, true, true);
+    CHECK(voice_ready.typed_input_allowed);
+    CHECK(voice_ready.voice_input_allowed);
+
+    const qa::AssistantAvailability unsafe = qa::evaluate_availability(
+        quark::AttentionState::MonitorUnavailable, false, true, true);
+    CHECK(!unsafe.typed_input_allowed);
+    CHECK(!unsafe.voice_input_allowed);
+
+    const qa::AssistantAvailability awaiting_resume =
+        qa::evaluate_availability(quark::AttentionState::Focused, true, true,
+                                  true);
+    CHECK(!awaiting_resume.typed_input_allowed);
+    CHECK(!awaiting_resume.voice_input_allowed);
 }
 
 void test_response_normalization() {
@@ -249,6 +273,7 @@ void test_vad_validation_and_latest_slot() {
 int main() {
     test_transcript_gate();
     test_commands();
+    test_input_capability_separation();
     test_response_normalization();
     test_generation_tracker();
     test_vad_normal_and_short_segments();
