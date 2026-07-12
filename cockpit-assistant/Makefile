@@ -16,13 +16,19 @@ QNX_AUDIO := $(QNX_BUILD_DIR)/quark-audio
 QNX_AUDIOCTL := $(QNX_BUILD_DIR)/quark-audioctl
 QNX_SUPERVISOR := $(QNX_BUILD_DIR)/quark-supervisor
 
+ATTENTION_LOGIC_SOURCES := \
+	src/attention/attention_evaluator.cpp \
+	src/attention/calibration.cpp \
+	src/attention/landmark_pipeline.cpp \
+	src/attention/landmark_tensor_contract.cpp
+
 CORE_SOURCES := \
 	src/ipc/protocol.cpp \
 	src/ipc/transport.cpp \
 	src/audio/arbiter.cpp \
 	src/audio/wav.cpp \
 	src/supervisor/safety_authority.cpp \
-	$(wildcard src/attention/*.cpp) \
+	$(ATTENTION_LOGIC_SOURCES) \
 	$(wildcard src/assistant/*.cpp)
 
 IMGUI_SOURCES := \
