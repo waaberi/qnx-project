@@ -72,6 +72,7 @@ Build the main `quark-core` application using **SDL3 + Dear ImGui**.
 - Present one basic 70/30 window: live driver view on the left and assistant conversation/input on the right.
 - Show whether the assistant is allowed, the current block reason, microphone state, recognized transcript, assistant state, and unavailable components.
 - Provide keyboard input, a visible wake/listening indicator, calibration control, mute, cancel, and resume controls.
+- On QNX, retarget SDL keyboard and mouse events that arrive without a window ID and synthesize printable keyboard input when SDL text input is inactive. This works around the QNX SDL focus bug without changing the system HID, mouse, or keyboard configuration.
 - Display safety warnings as a plain, high-contrast overlay above every other UI element.
 
 ### B. Driver-Attention Engine
@@ -117,7 +118,7 @@ Build a dedicated attention module inside `quark-core`.
 - Apply exit hysteresis: eyes count as open above the entry EAR threshold plus `0.03`; pose counts as forward below `0.30` horizontal offset and `0.18` vertical offset.
 - Start condition timers from monotonic time and reset them whenever their condition stops being true; never infer duration by counting frames.
 - Emit an event only when the selected `AttentionState` changes.
-- Permit assistant requests only while `FOCUSED`. If conversation was interrupted by `NOT_FOCUSED`, require one continuous focused second and an explicit keyboard resume or wake phrase.
+- Permit assistant requests only while `FOCUSED`. If conversation was interrupted by `NOT_FOCUSED`, keep it cancelled, but allow a new request automatically after attention has recovered continuously for one second.
 
 #### Transition Rules
 
@@ -153,6 +154,8 @@ Build an audio-capture and speech-recognition module.
 Build an assistant service around the QNX `llama.cpp` port.
 
 - Run `Qwen2.5-0.5B-Instruct` Q4_K_M through a local `llama-server` process.
+- Treat HTTP 503 during llama-server model loading as transient and retry the active request with cancellation-aware backoff for up to 45 seconds.
+- Limit llama-server to two CPU threads and cap completions at 32 tokens so generation cannot starve camera inference or the safety heartbeat on the four-core Pi.
 - Keep answers short: one active request, a small context, a maximum of two displayed sentences, and a maximum final size of 480 UTF-8 bytes.
 - Normalize the final answer before display or speech. If it exceeds 480 bytes, truncate at the last sentence boundary or whitespace that leaves room for `...`, never split a UTF-8 code point, and append `...`. The UI and `SPEAK_TEXT` must receive this same normalized string.
 - Handle `status`, `repeat`, `mute`, `resume`, `clear`, and `recalibrate` deterministically without the LLM.

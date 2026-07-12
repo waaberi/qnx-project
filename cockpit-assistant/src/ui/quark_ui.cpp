@@ -60,6 +60,7 @@ Actions QuarkUi::render(const FrameState& state) {
   ImGui::End();
 
   render_warning_overlay(state);
+  assistant_was_allowed_ = state.assistant_allowed;
   return actions;
 }
 
@@ -105,6 +106,9 @@ void QuarkUi::render_assistant_panel(const FrameState& state, Actions& actions) 
   }
   ImGui::EndChild();
 
+  if (state.assistant_allowed && !assistant_was_allowed_) {
+    ImGui::SetKeyboardFocusHere();
+  }
   const bool enter = ImGui::InputText("Question", input_.data(), input_.size(),
                                       ImGuiInputTextFlags_EnterReturnsTrue);
   const bool can_submit = state.assistant_allowed && input_[0] != '\0';

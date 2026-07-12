@@ -51,6 +51,7 @@ class QuarkUi {
   void render_warning_overlay(const FrameState& state);
 
   std::array<char, 512> input_{};
+  bool assistant_was_allowed_{false};
 };
 
 }  // namespace ui

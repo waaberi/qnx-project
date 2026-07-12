@@ -48,6 +48,63 @@ bool has_flag(int argc, char** argv, const char* flag) noexcept {
   return false;
 }
 
+bool retarget_windowless_input_event(SDL_Event& event,
+                                     SDL_Window* window) noexcept {
+#if defined(__QNXNTO__)
+  const SDL_WindowID window_id = SDL_GetWindowID(window);
+  switch (event.type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+      if (event.key.windowID == 0) {
+        event.key.windowID = window_id;
+        return true;
+      }
+      break;
+    case SDL_EVENT_MOUSE_MOTION:
+      if (event.motion.windowID == 0) {
+        event.motion.windowID = window_id;
+        return true;
+      }
+      break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+      if (event.button.windowID == 0) {
+        event.button.windowID = window_id;
+        return true;
+      }
+      break;
+    case SDL_EVENT_MOUSE_WHEEL:
+      if (event.wheel.windowID == 0) {
+        event.wheel.windowID = window_id;
+        return true;
+      }
+      break;
+    default:
+      break;
+  }
+#else
+  (void)event;
+  (void)window;
+#endif
+  return false;
+}
+
+void add_qnx_printable_character(const SDL_KeyboardEvent& event) noexcept {
+#if defined(__QNXNTO__)
+  if (event.type != SDL_EVENT_KEY_DOWN) return;
+  const SDL_Keymod command_modifiers = static_cast<SDL_Keymod>(
+      SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI);
+  if ((event.mod & command_modifiers) != 0) return;
+  const SDL_Keycode key =
+      SDL_GetKeyFromScancode(event.scancode, event.mod, false);
+  if (key >= 0x20 && key <= 0x7e) {
+    ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(key));
+  }
+#else
+  (void)event;
+#endif
+}
+
 std::uint64_t monotonic_ms() noexcept {
   return static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -102,7 +159,6 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return EXIT_FAILURE;
   }
-
   quark::ui::QuarkUi ui;
   quark::camera::CameraCapture camera;
   quark::attention::AttentionMonitor monitor(
@@ -233,10 +289,24 @@ int main(int argc, char** argv) {
 
   bool running = true;
   int rendered_frames = 0;
+  bool keyboard_fallback_logged = false;
   while (running) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
+      const bool window_was_missing =
+          retarget_windowless_input_event(event, window);
+      const bool keyboard_fallback =
+          (event.type == SDL_EVENT_KEY_DOWN ||
+           event.type == SDL_EVENT_KEY_UP) &&
+          (window_was_missing || !SDL_TextInputActive(window));
       ImGui_ImplSDL3_ProcessEvent(&event);
+      if (keyboard_fallback) {
+        add_qnx_printable_character(event.key);
+        if (!keyboard_fallback_logged) {
+          SDL_Log("QNX keyboard fallback active");
+          keyboard_fallback_logged = true;
+        }
+      }
       if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
         running = false;
       }
@@ -347,6 +417,8 @@ int main(int argc, char** argv) {
         }
         transcript_gate.on_safety_preemption();
         cancel_conversation();
+      } else {
+        resume_required = false;
       }
     }
     const quark::assistant::AssistantAvailability availability =
@@ -417,8 +489,13 @@ int main(int argc, char** argv) {
       state.assistant_status = "LLM unavailable: " + llm_error;
     } else if (!assistant_worker_started) {
       state.assistant_status = "LLM unavailable";
+    } else if (resume_required &&
+               state.attention_state == quark::AttentionState::Focused) {
+      state.assistant_status = "Resume required";
+    } else if (state.attention_state == quark::AttentionState::NotFocused) {
+      state.assistant_status = "Disabled (driver not focused)";
     } else if (!state.assistant_allowed) {
-      state.assistant_status = "Disabled (fail-closed)";
+      state.assistant_status = "Disabled (monitor unavailable)";
     } else if (!availability.voice_input_allowed && !audio_error.empty()) {
       state.assistant_status = "Ready (typed text only)";
     } else if (!availability.voice_input_allowed) {
@@ -436,9 +513,14 @@ int main(int argc, char** argv) {
     }
     if (const auto response = assistant.take_response()) {
       if (response->complete) {
+        SDL_Log("assistant response completed generation=%llu",
+                static_cast<unsigned long long>(response->generation_id));
         llm_error.clear();
         publish_answer(response->text, response->generation_id);
       } else {
+        SDL_Log("assistant response failed generation=%llu error=%s",
+                static_cast<unsigned long long>(response->generation_id),
+                response->error.c_str());
         llm_error = response->error;
       }
     }

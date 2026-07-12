@@ -17,6 +17,9 @@ class LlamaClient {
   static bool parse_chat_completion(const std::string& json,
                                     std::string& response,
                                     std::string& error);
+  static bool parse_http_response(const std::string& message,
+                                  std::string& body, int& status_code,
+                                  std::string& error);
 
  private:
   std::string host_;
