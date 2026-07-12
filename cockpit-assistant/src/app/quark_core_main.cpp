@@ -54,30 +54,35 @@ bool retarget_windowless_input_event(SDL_Event& event,
   const SDL_WindowID window_id = SDL_GetWindowID(window);
   switch (event.type) {
     case SDL_EVENT_KEY_DOWN:
-    case SDL_EVENT_KEY_UP:
-      if (event.key.windowID == 0) {
-        event.key.windowID = window_id;
-        return true;
-      }
+    case SDL_EVENT_KEY_UP: {
+      const bool was_missing = event.key.windowID == 0;
+      event.key.windowID = window_id;
+      return was_missing;
+    }
+    case SDL_EVENT_TEXT_INPUT:
+      event.text.windowID = window_id;
       break;
     case SDL_EVENT_MOUSE_MOTION:
-      if (event.motion.windowID == 0) {
-        event.motion.windowID = window_id;
-        return true;
-      }
+      event.motion.windowID = window_id;
       break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
-      if (event.button.windowID == 0) {
-        event.button.windowID = window_id;
-        return true;
-      }
+      event.button.windowID = window_id;
       break;
     case SDL_EVENT_MOUSE_WHEEL:
-      if (event.wheel.windowID == 0) {
-        event.wheel.windowID = window_id;
-        return true;
-      }
+      event.wheel.windowID = window_id;
+      break;
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_CANCELED:
+      event.tfinger.windowID = window_id;
+      break;
+    case SDL_EVENT_WINDOW_MOUSE_ENTER:
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+      event.window.windowID = window_id;
       break;
     default:
       break;
@@ -87,6 +92,95 @@ bool retarget_windowless_input_event(SDL_Event& event,
   (void)window;
 #endif
   return false;
+}
+
+void add_qnx_pointer_fallback(const SDL_Event& event,
+                              SDL_Window* window) noexcept {
+#if defined(__QNXNTO__)
+  ImGuiIO& io = ImGui::GetIO();
+  if (event.type == SDL_EVENT_MOUSE_MOTION) {
+    static int motion_logs_remaining = 4;
+    if (motion_logs_remaining > 0) {
+      SDL_Log("qnx mouse motion window=%u pos=%.1f,%.1f state=0x%x",
+              event.motion.windowID, event.motion.x, event.motion.y,
+              static_cast<unsigned int>(event.motion.state));
+      --motion_logs_remaining;
+    }
+    io.AddMouseSourceEvent(
+        event.motion.which == SDL_TOUCH_MOUSEID
+            ? ImGuiMouseSource_TouchScreen
+            : ImGuiMouseSource_Mouse);
+    io.AddMousePosEvent(event.motion.x, event.motion.y);
+    return;
+  }
+  if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+      event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+    int button = -1;
+    if (event.button.button == SDL_BUTTON_LEFT) button = 0;
+    if (event.button.button == SDL_BUTTON_RIGHT) button = 1;
+    if (event.button.button == SDL_BUTTON_MIDDLE) button = 2;
+    if (button < 0) return;
+    SDL_Log("qnx mouse button window=%u button=%u down=%s pos=%.1f,%.1f",
+            event.button.windowID,
+            static_cast<unsigned int>(event.button.button),
+            event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "yes" : "no",
+            event.button.x, event.button.y);
+    io.AddMouseSourceEvent(
+        event.button.which == SDL_TOUCH_MOUSEID
+            ? ImGuiMouseSource_TouchScreen
+            : ImGuiMouseSource_Mouse);
+    io.AddMousePosEvent(event.button.x, event.button.y);
+    io.AddMouseButtonEvent(button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+    return;
+  }
+
+  if (event.type != SDL_EVENT_FINGER_DOWN &&
+      event.type != SDL_EVENT_FINGER_UP &&
+      event.type != SDL_EVENT_FINGER_MOTION &&
+      event.type != SDL_EVENT_FINGER_CANCELED) {
+    return;
+  }
+
+  int width = 0;
+  int height = 0;
+  if (!SDL_GetWindowSize(window, &width, &height) || width <= 0 || height <= 0) {
+    return;
+  }
+  io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+  SDL_Log("qnx touch event type=%u window=%u pos=%.3f,%.3f",
+          static_cast<unsigned int>(event.type), event.tfinger.windowID,
+          event.tfinger.x, event.tfinger.y);
+  io.AddMousePosEvent(event.tfinger.x * static_cast<float>(width),
+                      event.tfinger.y * static_cast<float>(height));
+  if (event.type == SDL_EVENT_FINGER_DOWN) {
+    io.AddMouseButtonEvent(0, true);
+  } else if (event.type == SDL_EVENT_FINGER_UP ||
+             event.type == SDL_EVENT_FINGER_CANCELED) {
+    io.AddMouseButtonEvent(0, false);
+  }
+#else
+  (void)event;
+  (void)window;
+#endif
+}
+
+void add_qnx_polled_mouse_buttons() noexcept {
+#if defined(__QNXNTO__)
+  float x = 0.0F;
+  float y = 0.0F;
+  const SDL_MouseButtonFlags buttons = SDL_GetMouseState(&x, &y);
+  static SDL_MouseButtonFlags previous_buttons = 0;
+  if (buttons != previous_buttons) {
+    SDL_Log("qnx mouse poll buttons=0x%x pos=%.1f,%.1f",
+            static_cast<unsigned int>(buttons), x, y);
+    previous_buttons = buttons;
+  }
+  ImGuiIO& io = ImGui::GetIO();
+  io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
+  io.AddMouseButtonEvent(0, (buttons & SDL_BUTTON_LMASK) != 0U);
+  io.AddMouseButtonEvent(1, (buttons & SDL_BUTTON_RMASK) != 0U);
+  io.AddMouseButtonEvent(2, (buttons & SDL_BUTTON_MMASK) != 0U);
+#endif
 }
 
 void add_qnx_printable_character(const SDL_KeyboardEvent& event) noexcept {
@@ -122,6 +216,8 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
+  SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     SDL_Log("SDL_Init failed: %s", SDL_GetError());
     return EXIT_FAILURE;
@@ -133,6 +229,12 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return EXIT_FAILURE;
   }
+  if (!SDL_RaiseWindow(window)) {
+    SDL_Log("SDL_RaiseWindow failed: %s", SDL_GetError());
+  }
+  if (!SDL_SyncWindow(window)) {
+    SDL_Log("SDL_SyncWindow failed: %s", SDL_GetError());
+  }
   SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
   if (renderer == nullptr) {
     SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
@@ -140,6 +242,19 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return EXIT_FAILURE;
   }
+  int window_width = 0;
+  int window_height = 0;
+  int pixel_width = 0;
+  int pixel_height = 0;
+  (void)SDL_GetWindowSize(window, &window_width, &window_height);
+  (void)SDL_GetWindowSizeInPixels(window, &pixel_width, &pixel_height);
+  SDL_Log("SDL input window id=%u size=%dx%d pixels=%dx%d flags=0x%llx "
+          "keyboard_focus=%s mouse_focus=%s",
+          SDL_GetWindowID(window), window_width, window_height, pixel_width,
+          pixel_height,
+          static_cast<unsigned long long>(SDL_GetWindowFlags(window)),
+          SDL_GetKeyboardFocus() == window ? "yes" : "no",
+          SDL_GetMouseFocus() == window ? "yes" : "no");
 
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
@@ -300,6 +415,7 @@ int main(int argc, char** argv) {
            event.type == SDL_EVENT_KEY_UP) &&
           (window_was_missing || !SDL_TextInputActive(window));
       ImGui_ImplSDL3_ProcessEvent(&event);
+      add_qnx_pointer_fallback(event, window);
       if (keyboard_fallback) {
         add_qnx_printable_character(event.key);
         if (!keyboard_fallback_logged) {
@@ -311,7 +427,6 @@ int main(int argc, char** argv) {
         running = false;
       }
     }
-
     if (camera.latest(observed_frame_id, camera_frame)) {
       if (!state.camera_frame_available) {
         SDL_Log("camera frame available: %dx%d", camera_frame.width,
@@ -527,9 +642,11 @@ int main(int argc, char** argv) {
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
+    add_qnx_polled_mouse_buttons();
     ImGui::NewFrame();
     const quark::ui::Actions actions = ui.render(state);
     if (actions.toggle_mute) {
+      SDL_Log("ui action=toggle_mute");
       state.muted = !state.muted;
       if (state.muted) {
         transcript_gate.on_mute();
@@ -539,14 +656,17 @@ int main(int argc, char** argv) {
                       state.attention_state != quark::AttentionState::Focused);
     }
     if (actions.cancel) {
+      SDL_Log("ui action=cancel");
       transcript_gate.reset();
       cancel_conversation();
     }
     if (actions.recalibrate) {
+      SDL_Log("ui action=recalibrate");
       resume_required = false;
       monitor.request_recalibration();
     }
     if (actions.submit && state.assistant_allowed) {
+      SDL_Log("ui action=submit");
       route_request(actions.submitted_text);
     }
     ImGui::Render();

@@ -77,9 +77,10 @@ ssh qnxuser@qnxpi 'curl -sS http://127.0.0.1:8080/health; pidin ar | grep -E "qu
 - Saying only `hey quark` opens a five-second follow-up window.
 - `status`, `repeat`, `mute`, `resume`, `clear`, and `recalibrate` are local
   deterministic commands.
-- The UI provides Ask, Mute, Cancel, Recalibrate, and Resume buttons.
-- After a distraction interruption, attention must recover continuously and
-  the driver must explicitly Resume or use the wake phrase.
+- The UI provides Ask, Mute, Cancel, and Recalibrate buttons. After any control
+  click, keyboard focus returns automatically to the Question field.
+- After a distraction interruption, attention must recover continuously before
+  a new request is accepted; the interrupted conversation remains cancelled.
 
 ## Verified behavior and limitations
 

@@ -72,8 +72,8 @@ Build the main `quark-core` application using **SDL3 + Dear ImGui**.
 - Present one basic 70/30 window: live driver view on the left and assistant conversation/input on the right.
 - Show whether the assistant is allowed, the current block reason, microphone state, recognized transcript, assistant state, and unavailable components.
 - Provide keyboard input, a visible wake/listening indicator, calibration control, mute, and cancel controls.
-- On QNX, retarget SDL keyboard and mouse events that arrive without a window ID and synthesize printable keyboard input when SDL text input is inactive. This works around the QNX SDL focus bug without changing the system HID, mouse, or keyboard configuration.
-- Return focus to the Question field after every submission so consecutive typed requests do not require a manual unfocus/refocus cycle.
+- On QNX, retarget SDL keyboard, mouse, and touch events that arrive without a window ID; poll pointer state as a fallback; and synthesize printable keyboard input when SDL text input is inactive. This works around the QNX SDL focus bug without changing the system HID, mouse, or keyboard configuration.
+- Keep the Question field focused whenever the assistant is available, restoring it after submissions, control clicks, or clicks elsewhere so typed requests never require a manual window unfocus/refocus cycle.
 - Display safety warnings as a plain, high-contrast overlay above every other UI element.
 
 ### B. Driver-Attention Engine

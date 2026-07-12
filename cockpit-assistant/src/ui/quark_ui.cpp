@@ -60,6 +60,12 @@ Actions QuarkUi::render(const FrameState& state) {
   ImGui::End();
 
   render_warning_overlay(state);
+  // A button or click elsewhere may deactivate the Question field. Wait until
+  // every control has processed the current mouse event, then restore keyboard
+  // focus on the following frame so the click itself is never swallowed.
+  if (state.assistant_allowed && !ImGui::IsAnyItemActive()) {
+    focus_question_next_frame_ = true;
+  }
   assistant_was_allowed_ = state.assistant_allowed;
   return actions;
 }
@@ -125,13 +131,16 @@ void QuarkUi::render_assistant_panel(const FrameState& state, Actions& actions) 
   ImGui::SameLine();
   if (ImGui::Button(state.muted ? "Unmute" : "Mute")) {
     actions.toggle_mute = true;
+    focus_question_next_frame_ = true;
   }
   ImGui::SameLine();
   if (ImGui::Button("Cancel")) {
     actions.cancel = true;
+    focus_question_next_frame_ = true;
   }
   if (ImGui::Button("Recalibrate")) {
     actions.recalibrate = true;
+    focus_question_next_frame_ = true;
   }
 }
 
