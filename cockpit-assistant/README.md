@@ -71,6 +71,18 @@ checked with:
 ssh qnxuser@qnxpi 'curl -sS http://127.0.0.1:8080/health; pidin ar | grep -E "quark-|llama-server"'
 ```
 
+Install the persistent QNX boot hook once after the first deployment:
+
+```sh
+QNX_PASSWORD=qnxuser ./tools/install_qnx_autostart.sh
+```
+
+The idempotent installer updates QNX `post_startup.sh`, preserving its original
+file as `post_startup.sh.pre-quark-autostart`. On every boot it launches the
+staged `autostart-quark` wrapper as `qnxuser` after Screen, camera, and audio
+devices are ready. Future deployments replace the wrapper without requiring
+another root configuration change.
+
 ## Controls
 
 - Say `hey quark` followed by a request, or type in the Question field.

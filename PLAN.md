@@ -284,6 +284,7 @@ cockpit-assistant/
 The product is complete when:
 
 - It boots into the basic Quark UI with a live camera and one of the three defined attention states.
+- QNX launches `quark-supervisor` automatically as `qnxuser` from an idempotent `post_startup.sh` hook after Screen, camera, and audio startup; normal runtime deployments do not require reinstalling the root-owned hook.
 - Saying `hey quark` followed by a short question results in local transcription, a visible answer, and local speech without keyboard interaction.
 - Keyboard questions use the same assistant pipeline.
 - Closing both eyes, looking away, or leaving the frame changes the state to `NOT_FOCUSED`, interrupts an active assistant response, and plays the single focus warning.

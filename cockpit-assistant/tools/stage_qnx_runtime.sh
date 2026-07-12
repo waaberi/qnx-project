@@ -50,7 +50,9 @@ find "$TFLITE_BUILD" -type f \( -name '*.so' -o -name '*.so.*' \) \
   ! -name 'libbenchmark*' -exec cp {} "$stage/lib/" \;
 
 cp "$root/tools/run_quark_target.sh" "$stage/run-quark"
-chmod 755 "$stage/run-quark" "$stage/bin/"* "$stage/llama/bin/llama-server"
+cp "$root/tools/autostart_quark_target.sh" "$stage/autostart-quark"
+chmod 755 "$stage/run-quark" "$stage/autostart-quark" "$stage/bin/"* \
+  "$stage/llama/bin/llama-server"
 (cd "$stage" && find . -type f ! -name SHA256SUMS -print | sort | \
   xargs sha256sum > SHA256SUMS)
 printf '%s\n' "QNX runtime staged at $stage"
