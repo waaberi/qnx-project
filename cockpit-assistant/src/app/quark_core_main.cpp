@@ -153,6 +153,8 @@ int main(int argc, char** argv) {
   }
   std::string last_answer;
   std::string stt_error;
+  std::string llm_error;
+  std::string audio_error;
   bool audio_conversation_active = false;
   auto next_audio_status_poll = std::chrono::steady_clock::now();
   auto next_attention_log =
@@ -185,9 +187,12 @@ int main(int argc, char** argv) {
         message, reply, quark::ipc::RetryPolicy::ReconnectOnce);
     if (sent.sent && sent.reply_status == 0 &&
         reply.status == quark::ipc::ReplyStatus::Ok) {
+      audio_error.clear();
       audio_conversation_active = true;
       voice.set_tts_playing(true);
       transcript_gate.on_tts_playback_started();
+    } else {
+      audio_error = "local audio service unavailable";
     }
   };
   auto route_request = [&](const std::string& request) {
@@ -220,6 +225,7 @@ int main(int argc, char** argv) {
       resume_required = false;
       monitor.request_recalibration();
     } else if (command == quark::assistant::DeterministicCommand::none) {
+      llm_error.clear();
       (void)assistant.submit(request);
     }
   };
@@ -276,6 +282,7 @@ int main(int argc, char** argv) {
           ping, reply, quark::ipc::RetryPolicy::ReconnectOnce);
       if (sent.sent && sent.reply_status == 0 &&
           reply.status == quark::ipc::ReplyStatus::Ok) {
+        audio_error.clear();
         const bool active =
             (reply.status_flags & quark::ipc::ConversationActive) != 0U;
         if (active && !audio_conversation_active) {
@@ -283,6 +290,8 @@ int main(int argc, char** argv) {
         }
         audio_conversation_active = active;
         voice.set_tts_playing(active);
+      } else {
+        audio_error = "local audio service unavailable";
       }
       next_audio_status_poll =
           attention_log_time + std::chrono::milliseconds(100);
@@ -378,20 +387,26 @@ int main(int argc, char** argv) {
     if (!transcriber.healthy() && !transcriber.error().empty()) {
       stt_error = transcriber.error();
     }
-    state.assistant_status = assistant.busy()
-                                 ? "Thinking"
-                                 : (!stt_error.empty()
-                                        ? "STT unavailable: " + stt_error
-                                        : (!transcriber.healthy()
-                                               ? "Loading speech model"
-                                               : (state.assistant_allowed
-                                                      ? "Ready"
-                                                      : "Disabled (fail-closed)")));
+    if (assistant.busy()) {
+      state.assistant_status = "Thinking";
+    } else if (!llm_error.empty()) {
+      state.assistant_status = "LLM unavailable: " + llm_error;
+    } else if (!stt_error.empty()) {
+      state.assistant_status = "STT unavailable: " + stt_error;
+    } else if (!audio_error.empty()) {
+      state.assistant_status = "TTS unavailable: " + audio_error;
+    } else if (!transcriber.healthy()) {
+      state.assistant_status = "Loading speech model";
+    } else {
+      state.assistant_status =
+          state.assistant_allowed ? "Ready" : "Disabled (fail-closed)";
+    }
     if (const auto response = assistant.take_response()) {
       if (response->complete) {
+        llm_error.clear();
         publish_answer(response->text, response->generation_id);
       } else {
-        state.assistant_status = "LLM unavailable: " + response->error;
+        llm_error = response->error;
       }
     }
 
