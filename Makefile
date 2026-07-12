@@ -15,7 +15,7 @@ SDL_SYSROOT ?= third_party/qnxpi
 SDL_CFLAGS := -I$(SDL_SYSROOT)/usr/include
 SDL_LDLIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3 -liconv -lm
 
-.PHONY: all clean deploy
+.PHONY: all clean deploy quark quark-test quark-models quark-warnings deploy-quark-core
 
 all: $(BIN)
 
@@ -35,7 +35,22 @@ $(SDL_BIN): src/green_lens_sdl.c | $(BUILD_DIR)
 	$(CC) $(QNX_CFLAGS) $(SDL_CFLAGS) -o $@ $< $(SDL_LDLIBS)
 
 deploy: $(BIN)
-	sshpass -p qnxuser scp -F none $(BIN) qnxuser@qnxpi33.local:green_lens
+	sshpass -p qnxuser scp -F none $(BIN) qnxuser@qnxpi.local:green_lens
+
+quark:
+	$(MAKE) -C cockpit-assistant all
+
+quark-test:
+	$(MAKE) -C cockpit-assistant host-test
+
+quark-models:
+	$(MAKE) -C cockpit-assistant models
+
+quark-warnings:
+	$(MAKE) -C cockpit-assistant warnings
+
+deploy-quark-core:
+	$(MAKE) -C cockpit-assistant deploy-core
 
 clean:
 	rm -rf $(BUILD_DIR)

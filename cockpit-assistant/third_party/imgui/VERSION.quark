@@ -1,0 +1,6 @@
+Dear ImGui v1.92.5
+Source: https://github.com/ocornut/imgui/archive/refs/tags/v1.92.5.tar.gz
+Archive SHA-256: 0eb50fe9aeba1a51f96b5843c7f630a32ed2e9362d693c61b87e4fa870cf826d
+
+Vendored files are limited to the core and SDL3/SDL_Renderer3 backends used by
+Quark. They remain under the license in LICENSE.txt.

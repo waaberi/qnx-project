@@ -1,0 +1,73 @@
+QNX_SDP ?= /var/home/waaberi/qnx800
+QNX_TARGET_VARIANT ?= gcc_ntoaarch64le
+SDL_SYSROOT ?= ../third_party/qnxpi
+
+HOST_CXX ?= g++
+HOST_CXXFLAGS ?= -std=c++17 -Wall -Wextra -Wpedantic -Werror -O2 -g -pthread
+QNX_CXX := $(QNX_SDP)/host/linux/x86_64/usr/bin/q++
+QNX_CXXFLAGS ?= -V$(QNX_TARGET_VARIANT) -std=c++17 -D_QNX_SOURCE \
+	-DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS -Wall -Wextra -Wpedantic -Werror -O2 -g
+
+BUILD_DIR ?= build
+HOST_TEST_DIR := $(BUILD_DIR)/host-tests
+QNX_BUILD_DIR := $(BUILD_DIR)/qnx-aarch64
+QNX_CORE := $(QNX_BUILD_DIR)/quark-core
+
+CORE_SOURCES := \
+	src/ipc/protocol.cpp \
+	src/ipc/transport.cpp \
+	src/audio/arbiter.cpp \
+	src/supervisor/safety_authority.cpp \
+	$(wildcard src/attention/*.cpp) \
+	$(wildcard src/assistant/*.cpp)
+
+IMGUI_SOURCES := \
+	third_party/imgui/imgui.cpp \
+	third_party/imgui/imgui_draw.cpp \
+	third_party/imgui/imgui_tables.cpp \
+	third_party/imgui/imgui_widgets.cpp \
+	third_party/imgui/backends/imgui_impl_sdl3.cpp \
+	third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
+
+QNX_CORE_SOURCES := $(CORE_SOURCES) src/ui/quark_ui.cpp src/app/quark_core_main.cpp $(IMGUI_SOURCES)
+TEST_SOURCES := $(sort $(wildcard tests/*_test.cpp tests/*_tests.cpp))
+TEST_BINS := $(patsubst tests/%.cpp,$(HOST_TEST_DIR)/%,$(TEST_SOURCES))
+
+INCLUDES := -Iinclude
+IMGUI_INCLUDES := -Ithird_party/imgui -Ithird_party/imgui/backends
+SDL_INCLUDES := -I$(SDL_SYSROOT)/usr/include
+SDL_LIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3
+
+.PHONY: all host-test qnx-core models warnings deploy-core clean
+
+all: host-test qnx-core
+
+host-test: $(TEST_BINS)
+	@set -e; for test in $(TEST_BINS); do printf 'RUN %s\n' "$$test"; "$$test"; done
+
+$(HOST_TEST_DIR)/%: tests/%.cpp $(CORE_SOURCES) | $(HOST_TEST_DIR)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $(INCLUDES) $(CORE_SOURCES) $< -o $@
+
+qnx-core: $(QNX_CORE)
+
+$(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
+	. "$(QNX_SDP)/qnxsdp-env.sh"; \
+	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
+		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS)
+
+models:
+	./tools/fetch_models.sh
+
+warnings:
+	./tools/generate_warnings.sh
+
+deploy-core: $(QNX_CORE)
+	sshpass -p qnxuser scp -F none \
+		-o PubkeyAuthentication=no -o PreferredAuthentications=password \
+		$(QNX_CORE) qnxuser@qnxpi:quark-core
+
+$(HOST_TEST_DIR) $(QNX_BUILD_DIR):
+	mkdir -p $@
+
+clean:
+	rm -rf $(BUILD_DIR)
