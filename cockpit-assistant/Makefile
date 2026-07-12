@@ -1,5 +1,7 @@
 QNX_SDP ?= /var/home/waaberi/qnx800
 FLITE_ROOT ?= /var/home/waaberi/qnx_workspace/flite-2.2-qnx
+TFLITE_SOURCE ?= /var/home/waaberi/qnx_workspace/tensorflow
+TFLITE_BUILD ?= /var/home/waaberi/qnx_workspace/build-files/ports/tensorflow/nto-aarch64-le/build
 QNX_TARGET_VARIANT ?= gcc_ntoaarch64le
 SDL_SYSROOT ?= ../third_party/qnxpi
 
@@ -40,7 +42,8 @@ IMGUI_SOURCES := \
 	third_party/imgui/backends/imgui_impl_sdl3.cpp \
 	third_party/imgui/backends/imgui_impl_sdlrenderer3.cpp
 
-QNX_CORE_SOURCES := $(CORE_SOURCES) src/camera/camera_capture.cpp \
+QNX_CORE_SOURCES := $(CORE_SOURCES) src/attention/attention_monitor.cpp \
+	src/attention/tflite_attention_runtime.cpp src/camera/camera_capture.cpp \
 	src/ui/quark_ui.cpp src/app/quark_core_main.cpp $(IMGUI_SOURCES)
 QNX_AUDIO_SOURCES := src/ipc/protocol.cpp src/ipc/transport.cpp \
 	src/audio/arbiter.cpp src/audio/wav.cpp src/audio/pcm_device.cpp \
@@ -59,6 +62,12 @@ IMGUI_INCLUDES := -Ithird_party/imgui -Ithird_party/imgui/backends
 SDL_INCLUDES := -I$(SDL_SYSROOT)/usr/include
 SDL_LIBS := -L$(SDL_SYSROOT)/usr/lib -Wl,-rpath-link,$(SDL_SYSROOT)/usr/lib -lSDL3
 CAMERA_LIBS := -lcamapi
+TFLITE_INCLUDES := -isystem $(TFLITE_SOURCE) \
+	-isystem $(TFLITE_BUILD)/flatbuffers/include
+TFLITE_RPATH_LINK := $(shell find $(TFLITE_BUILD) -type f -name '*.so*' \
+	-printf '%h\n' 2>/dev/null | sort -u | paste -sd: -)
+TFLITE_LIBS := -L$(TFLITE_BUILD) \
+	-Wl,-rpath-link,$(TFLITE_RPATH_LINK) -ltensorflow-lite
 
 .PHONY: all host-test qnx-core qnx-audio qnx-supervisor models warnings deploy-core deploy-audio clean
 
@@ -79,7 +88,8 @@ qnx-supervisor: $(QNX_SUPERVISOR)
 $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
 	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
-		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS) -lasound -lsocket
+		$(TFLITE_INCLUDES) $(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) \
+		$(CAMERA_LIBS) $(TFLITE_LIBS) -lasound -lsocket
 
 $(QNX_AUDIO): $(QNX_AUDIO_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \

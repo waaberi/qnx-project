@@ -513,8 +513,8 @@ public:
                         "could not build TensorFlow Lite interpreters",
                         output_error);
         }
-        if (detector_interpreter->SetNumThreads(1) != kTfLiteOk ||
-            landmark_interpreter->SetNumThreads(1) != kTfLiteOk) {
+        if (detector_interpreter->SetNumThreads(2) != kTfLiteOk ||
+            landmark_interpreter->SetNumThreads(2) != kTfLiteOk) {
             return fail(AttentionInferenceStatus::TensorContractMismatch,
                         "could not configure TensorFlow Lite worker threads",
                         output_error);

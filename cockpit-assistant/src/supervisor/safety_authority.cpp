@@ -99,6 +99,15 @@ SafetyDecision SafetyAuthority::tick(MonotonicNs now_ns) noexcept {
   if (expected_boot_id_ == 0 || failure_committed_) {
     return decision(false);
   }
+  // CORE_HELLO is intentionally delayed until the attention model and both
+  // real-time workers initialize. Give that bounded startup the same grace
+  // period as calibration; waitpid still reports a process that exits early.
+  if (!hello_received_) {
+    if (grace_active_ && now_ns >= grace_deadline_ns_) {
+      return fail_core();
+    }
+    return decision(false);
+  }
   if (now_ns >= last_heartbeat_ns_ &&
       now_ns - last_heartbeat_ns_ >= kHeartbeatTimeoutNs) {
     return fail_core();

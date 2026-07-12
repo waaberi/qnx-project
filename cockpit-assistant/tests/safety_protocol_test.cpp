@@ -60,5 +60,11 @@ int main() {
   hello.boot_id = 44;
   hello.sequence = 1;
   assert(!authority.on_core_hello(hello, 3000000100ULL).send_to_audio);
+  assert(!authority.tick(3750000000ULL).send_to_audio);
+  const auto startup_failure = authority.tick(13000000000ULL);
+  assert(startup_failure.send_to_audio);
+  assert(startup_failure.core_failed);
+  assert(startup_failure.state == AttentionState::MonitorUnavailable);
+  assert(startup_failure.epoch == 3);
   return 0;
 }

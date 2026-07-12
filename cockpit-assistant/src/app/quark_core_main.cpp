@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
@@ -12,6 +13,7 @@
 #include "quark/assistant/command_router.h"
 #include "quark/assistant/local_assistant.h"
 #include "quark/assistant/voice_capture.h"
+#include "quark/attention/attention_monitor.h"
 #include "quark/camera/camera_capture.h"
 #include "quark/ipc/protocol.h"
 #include "quark/ipc/transport.h"
@@ -92,6 +94,11 @@ int main(int argc, char** argv) {
 
   quark::ui::QuarkUi ui;
   quark::camera::CameraCapture camera;
+  quark::attention::AttentionMonitor monitor(
+      quark::attention::AttentionMonitorOptions{{
+          "mlModels/tflite/face_detection_full_range.tflite",
+          "models/face_landmark.tflite",
+      }});
   quark::assistant::VoiceCapture voice;
   quark::assistant::LocalAssistant assistant;
   quark::ipc::NamedClient audio_client(quark::ipc::kAudioEndpoint);
@@ -99,13 +106,18 @@ int main(int argc, char** argv) {
   std::uint64_t observed_frame_id = 0;
   quark::camera::RgbaFrame camera_frame;
   const bool camera_started = camera.start();
+  const bool monitor_started = monitor.start();
+  if (!camera_started) {
+    monitor.report_camera_failure(camera.error());
+  }
   const bool voice_started = voice.start();
   const bool assistant_worker_started = assistant.start();
   quark::ui::FrameState state;
   state.attention_state = quark::AttentionState::MonitorUnavailable;
   state.assistant_allowed = false;
-  state.block_reason = camera_started ? "Attention inference is not initialized"
-                                      : camera.error();
+  state.block_reason = camera_started && monitor_started
+                           ? "Calibrating driver attention"
+                           : monitor.status().error;
   state.assistant_status = "Disabled (fail-closed)";
   state.unavailable_components = {"attention monitor", "speech transcription",
                                   "LLM", "TTS"};
@@ -120,6 +132,18 @@ int main(int argc, char** argv) {
     state.unavailable_components.push_back("assistant worker");
   }
   std::string last_answer;
+  auto next_attention_log =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  bool resume_required = false;
+  quark::AttentionState observed_attention_state = state.attention_state;
+  auto cancel_conversation = [&] {
+    assistant.cancel();
+    quark::ipc::AudioControlMessage cancel;
+    cancel.command = quark::ipc::AudioCommand::CancelConversation;
+    quark::ipc::AudioReply reply;
+    (void)audio_client.send(cancel, reply,
+                            quark::ipc::RetryPolicy::ReconnectOnce);
+  };
   auto publish_answer = [&](std::string answer, quark::GenerationId generation) {
     if (answer.empty()) return;
     last_answer = answer;
@@ -169,13 +193,68 @@ int main(int argc, char** argv) {
         state.camera_width = camera_frame.width;
         state.camera_height = camera_frame.height;
       }
+      (void)monitor.submit_frame(std::move(camera_frame));
     }
     if (!camera.healthy()) {
       state.camera_frame_available = false;
-      state.attention_state = quark::AttentionState::MonitorUnavailable;
-      state.assistant_allowed = false;
-      state.block_reason = camera.error();
+      monitor.report_camera_failure(camera.error());
     }
+
+    const quark::attention::AttentionMonitorStatus monitor_status =
+        monitor.status();
+    const auto attention_log_time = std::chrono::steady_clock::now();
+    if (attention_log_time >= next_attention_log) {
+      SDL_Log("attention health state=%s fresh=%s calibrating=%s "
+              "submitted=%llu inferred=%llu samples=%llu error=%s",
+              quark::to_string(monitor_status.snapshot.state),
+              monitor_status.fresh_camera_data ? "yes" : "no",
+              monitor_status.calibrating ? "yes" : "no",
+              static_cast<unsigned long long>(
+                  monitor_status.submitted_frames),
+              static_cast<unsigned long long>(monitor_status.inferred_frames),
+              static_cast<unsigned long long>(
+                  monitor_status.calibration_samples),
+              monitor_status.error.empty() ? "none"
+                                           : monitor_status.error.c_str());
+      next_attention_log = attention_log_time + std::chrono::seconds(5);
+    }
+    state.attention_state = monitor_status.snapshot.state;
+    if (state.attention_state != observed_attention_state) {
+      observed_attention_state = state.attention_state;
+      SDL_Log("attention state=%s submitted=%llu inferred=%llu error=%s",
+              quark::to_string(state.attention_state),
+              static_cast<unsigned long long>(
+                  monitor_status.submitted_frames),
+              static_cast<unsigned long long>(monitor_status.inferred_frames),
+              monitor_status.error.empty() ? "none"
+                                           : monitor_status.error.c_str());
+      if (state.attention_state != quark::AttentionState::Focused) {
+        if (state.attention_state == quark::AttentionState::NotFocused) {
+          resume_required = true;
+        }
+        cancel_conversation();
+      }
+    }
+    state.assistant_allowed =
+        state.attention_state == quark::AttentionState::Focused &&
+        !resume_required;
+    if (state.attention_state == quark::AttentionState::NotFocused) {
+      state.block_reason = "Driver attention is not focused";
+    } else if (state.attention_state ==
+               quark::AttentionState::MonitorUnavailable) {
+      state.block_reason = monitor_status.calibrating
+                               ? "Calibrating driver attention"
+                               : monitor_status.error;
+      if (state.block_reason.empty()) {
+        state.block_reason = "Driver monitor unavailable";
+      }
+    } else if (resume_required) {
+      state.block_reason = "Attention restored; press Resume";
+    } else {
+      state.block_reason.clear();
+    }
+    voice.set_muted(state.muted ||
+                    state.attention_state != quark::AttentionState::Focused);
     state.microphone_state = voice.state();
     state.assistant_status = assistant.busy() ? "Thinking" :
         (state.assistant_allowed ? "Ready" : "Disabled (fail-closed)");
@@ -193,15 +272,21 @@ int main(int argc, char** argv) {
     const quark::ui::Actions actions = ui.render(state);
     if (actions.toggle_mute) {
       state.muted = !state.muted;
-      voice.set_muted(state.muted);
+      voice.set_muted(state.muted ||
+                      state.attention_state != quark::AttentionState::Focused);
     }
     if (actions.cancel) {
-      assistant.cancel();
-      quark::ipc::AudioControlMessage cancel;
-      cancel.command = quark::ipc::AudioCommand::CancelConversation;
-      quark::ipc::AudioReply reply;
-      (void)audio_client.send(cancel, reply,
-                              quark::ipc::RetryPolicy::ReconnectOnce);
+      cancel_conversation();
+    }
+    if (actions.recalibrate) {
+      resume_required = false;
+      monitor.request_recalibration();
+    }
+    if (actions.resume &&
+        state.attention_state == quark::AttentionState::Focused) {
+      resume_required = false;
+      state.assistant_allowed = true;
+      state.block_reason.clear();
     }
     if (actions.submit && state.assistant_allowed) {
       state.conversation.push_back({true, actions.submitted_text});
@@ -216,6 +301,10 @@ int main(int argc, char** argv) {
         voice.set_muted(true);
       } else if (command == quark::assistant::DeterministicCommand::clear) {
         state.conversation.clear();
+      } else if (command ==
+                 quark::assistant::DeterministicCommand::recalibrate) {
+        resume_required = false;
+        monitor.request_recalibration();
       } else if (command == quark::assistant::DeterministicCommand::none) {
         (void)assistant.submit(actions.submitted_text);
       }
@@ -242,6 +331,7 @@ int main(int argc, char** argv) {
   ImGui::DestroyContext();
   voice.stop();
   assistant.stop();
+  monitor.stop();
   camera.stop();
   if (camera_texture != nullptr) {
     SDL_DestroyTexture(camera_texture);
