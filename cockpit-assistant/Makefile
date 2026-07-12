@@ -65,7 +65,7 @@ qnx-audio: $(QNX_AUDIO) $(QNX_AUDIOCTL)
 $(QNX_CORE): $(QNX_CORE_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \
 	$(QNX_CXX) $(QNX_CXXFLAGS) $(INCLUDES) $(IMGUI_INCLUDES) $(SDL_INCLUDES) \
-		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS)
+		$(QNX_CORE_SOURCES) -o $@ $(SDL_LIBS) $(CAMERA_LIBS) -lasound
 
 $(QNX_AUDIO): $(QNX_AUDIO_SOURCES) | $(QNX_BUILD_DIR)
 	. "$(QNX_SDP)/qnxsdp-env.sh"; \

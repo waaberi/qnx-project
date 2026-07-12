@@ -8,6 +8,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
+#include "quark/assistant/voice_capture.h"
 #include "quark/camera/camera_capture.h"
 #include "quark/ui/quark_ui.h"
 
@@ -86,19 +87,26 @@ int main(int argc, char** argv) {
 
   quark::ui::QuarkUi ui;
   quark::camera::CameraCapture camera;
+  quark::assistant::VoiceCapture voice;
   SDL_Texture* camera_texture = nullptr;
   std::uint64_t observed_frame_id = 0;
   quark::camera::RgbaFrame camera_frame;
   const bool camera_started = camera.start();
+  const bool voice_started = voice.start();
   quark::ui::FrameState state;
   state.attention_state = quark::AttentionState::MonitorUnavailable;
   state.assistant_allowed = false;
   state.block_reason = camera_started ? "Attention inference is not initialized"
                                       : camera.error();
   state.assistant_status = "Disabled (fail-closed)";
-  state.unavailable_components = {"attention monitor", "speech", "LLM", "TTS"};
+  state.unavailable_components = {"attention monitor", "speech transcription",
+                                  "LLM", "TTS"};
   if (!camera_started) {
     state.unavailable_components.insert(state.unavailable_components.begin(), "camera");
+  }
+  if (!voice_started) {
+    state.unavailable_components.insert(state.unavailable_components.begin(),
+                                        "microphone: " + voice.error());
   }
 
   bool running = true;
@@ -142,11 +150,16 @@ int main(int argc, char** argv) {
       state.assistant_allowed = false;
       state.block_reason = camera.error();
     }
+    state.microphone_state = voice.state();
 
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    (void)ui.render(state);
+    const quark::ui::Actions actions = ui.render(state);
+    if (actions.toggle_mute) {
+      state.muted = !state.muted;
+      voice.set_muted(state.muted);
+    }
     ImGui::Render();
 
     SDL_SetRenderDrawColor(renderer, 20, 20, 20, 255);
@@ -167,6 +180,7 @@ int main(int argc, char** argv) {
   ImGui_ImplSDLRenderer3_Shutdown();
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
+  voice.stop();
   camera.stop();
   if (camera_texture != nullptr) {
     SDL_DestroyTexture(camera_texture);
